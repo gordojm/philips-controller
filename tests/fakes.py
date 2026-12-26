@@ -6,6 +6,7 @@ import socket
 import threading
 import time
 
+from tests.fake_bridge import FakeBridge, FakeCredentials
 from philips_controller.config import Config, Group, Light, Room
 from philips_controller.network import Network
 from philips_controller.systems.wiz.protocol import Transport
@@ -91,7 +92,14 @@ class FakeTransport(Transport):
 
 
 def wiz_network(bulbs: list[FakeBulb], **options) -> Network:
-    return Network(FakeTransport(bulbs, **options))
+    """A home without a Hue Bridge. Never looks for a real one, or at real saved keys."""
+    return Network(FakeTransport(bulbs, **options), FakeCredentials(), lambda: [])
+
+
+def mixed_network(bulbs: list[FakeBulb], bridge: FakeBridge) -> Network:
+    return Network(
+        FakeTransport(bulbs), FakeCredentials(), lambda: [bridge.as_bridge()], bridge.port
+    )
 
 
 def start_bulbs(test, count: int, **options) -> list[FakeBulb]:

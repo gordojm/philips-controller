@@ -97,7 +97,8 @@ class App:
         }
         if first in setup_commands:
             return setup_commands[first](config, rest)
-        return self._control(self._controller(config), args)
+        with self._controller(config) as controller:
+            return self._control(controller, args)
 
     def _controller(self, config: Config) -> Controller:
         return Controller(config, self.network.systems(config, self.store))
@@ -185,8 +186,12 @@ class App:
             from philips_controller.capture_window import CaptureWindow
 
             return OK if CaptureWindow(self.store, self.network).show() else CANCELLED
-        controller = self._controller(config)
-        name = check_name(config, " ".join(args))
+        with self._controller(config) as controller:
+            return self._capture_now(controller, " ".join(args))
+
+    def _capture_now(self, controller: Controller, name: str) -> int:
+        config = controller.config
+        name = check_name(config, name)
         existing = controller.find_action(name)
         if existing and input(f'Replace "{existing.name}"? [y/N] ').strip().lower() != "y":
             self._print("Nothing was saved.")
@@ -208,7 +213,8 @@ class App:
 
     def _run_action(self, config: Config, args: Sequence[str]) -> int:
         action = self._find_action(config, args)
-        return self._report(self._controller(config).run_action(action))
+        with self._controller(config) as controller:
+            return self._report(controller.run_action(action))
 
     def _find_action(self, config: Config, args: Sequence[str]) -> QuickAction:
         name = " ".join(args)

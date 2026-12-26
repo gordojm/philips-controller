@@ -34,6 +34,7 @@ class LightState:
     text: str  # for people
     settings: Settings  # what `apply` needs to bring the light back to this state
     details: Mapping[str, str] = field(default_factory=dict)
+    moving: bool = False  # its colors change by themselves, so `settings` is one moment of it
 
 
 @dataclass
@@ -100,3 +101,6 @@ class LightSystem(Protocol):
 
     def fader(self, lights: Iterable[Light]) -> Fader:
         """Prepare a blink, remembering the current state."""
+
+    def close(self) -> None:
+        """Let go of any open connection."""

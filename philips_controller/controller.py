@@ -33,6 +33,13 @@ class Controller:
         self.config = config
         self.systems = systems
 
+    def __enter__(self) -> Controller:
+        return self
+
+    def __exit__(self, *_error: object) -> None:
+        for system in self.systems.values():
+            system.close()
+
     def find_target(self, name: str) -> list[Light] | None:
         """Lights behind a room, group or light name, or None if nothing has that name."""
         wanted = normalize(name)

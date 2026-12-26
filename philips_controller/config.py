@@ -77,7 +77,6 @@ class Bridge:
     id: str
     name: str
     address: str
-    fingerprint: str = ""  # SHA-256 of its certificate, noted when it was authorized
     rooms: list[BridgeRoom] = field(default_factory=list)
 
 

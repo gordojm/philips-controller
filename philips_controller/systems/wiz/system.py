@@ -70,6 +70,9 @@ class WizSystem:
     def fader(self, lights: Iterable[Light]) -> Fader:
         return WizFader(self._transport, lights)
 
+    def close(self) -> None:
+        pass  # every request opens and closes its own socket
+
     # -- requests by light id ----------------------------------------------------
 
     def _ask(self, requests: Mapping[str, tuple[str, Params]]) -> dict[str, Reply]:

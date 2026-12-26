@@ -18,3 +18,8 @@ lights = "philips_controller.cli:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["philips_controller"]
+
+[dependency-groups]
+dev = [
+    "trustme>=1.2.1",
+]

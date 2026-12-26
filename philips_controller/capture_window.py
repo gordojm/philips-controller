@@ -68,7 +68,11 @@ class CaptureWindow:
     def _capture(self) -> None:
         ids = {light.id for chosen, lights in self._choices if chosen.get() for light in lights}
         config = self._store.load()  # it may have changed while the dialog was open
-        controller = Controller(config, self._network.systems(config, self._store))
+        with Controller(config, self._network.systems(config, self._store)) as controller:
+            self._capture_with(controller, ids)
+
+    def _capture_with(self, controller: Controller, ids: set[str]) -> None:
+        config = controller.config
         self._root.configure(cursor="wait")
         self._root.update_idletasks()
         try:

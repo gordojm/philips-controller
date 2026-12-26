@@ -92,3 +92,5 @@ class Blinker:
                 together(lambda fader: fader.fade(None, None))
             finally:
                 together(lambda fader: fader.restore())
+                for name in by_system:
+                    systems[name].close()
