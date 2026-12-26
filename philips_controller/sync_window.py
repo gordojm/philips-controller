@@ -10,8 +10,9 @@ from tkinter import messagebox, simpledialog, ttk
 
 from philips_controller.blink import Blinker
 from philips_controller.config import Config, ConfigMissing, ConfigStore, Group, Light, Room
-from philips_controller.protocol import Transport
-from philips_controller.sync import FoundLight, SyncError, SyncSession, look_up
+from philips_controller.network import Network
+from philips_controller.sync import SyncError, SyncSession
+from philips_controller.systems.base import Findings
 
 TITLE = "Philips Controller - Sync lights"
 POLL_MS = 100
@@ -25,22 +26,22 @@ NOTHING_FOUND = (
 )
 
 
-def sync(store: ConfigStore, transport: Transport) -> Config | None:
+def sync(store: ConfigStore, network: Network) -> Config | None:
     """Open the window. Returns the saved config, or None if the user closed it."""
     try:
         config = store.load()
     except ConfigMissing:
         config = None
-    return SyncWindow(store, transport, SyncSession(config)).show()
+    return SyncWindow(store, network, SyncSession(config)).show()
 
 
 class SyncWindow:
-    def __init__(self, store: ConfigStore, transport: Transport, session: SyncSession):
+    def __init__(self, store: ConfigStore, network: Network, session: SyncSession):
         self._store = store
-        self._transport = transport
+        self._network = network
         self._session = session
-        self._blinker = Blinker(transport)
-        self._results: queue.Queue[list[FoundLight] | Exception] = queue.Queue()
+        self._blinker = Blinker(lambda: network.systems(session.config))
+        self._results: queue.Queue[Findings | Exception] = queue.Queue()
         self._searching = False
         self._saved: Config | None = None
         self._items: dict[str, Room | Group | Light] = {}
@@ -139,7 +140,7 @@ class SyncWindow:
 
         def work() -> None:
             try:
-                self._results.put(look_up(self._transport))
+                self._results.put(self._network.look_up(self._session.config))
             except Exception as error:  # shown to the user by _poll
                 self._results.put(error)
 
@@ -158,9 +159,9 @@ class SyncWindow:
             messagebox.showerror(TITLE, f"The search failed: {result}", parent=self._root)
         else:
             self._session.merge(result)
-            self._message.set(self._summary(len(result)))
+            self._message.set(self._summary(len(self._session.online)))
         self._refresh()
-        if result == []:
+        if isinstance(result, Findings) and not result.lights:
             messagebox.showwarning(TITLE, NOTHING_FOUND, parent=self._root)
 
     def _summary(self, found: int) -> str:
@@ -168,8 +169,8 @@ class SyncWindow:
         text = f"{found} light{'s' * (found != 1)} found"
         if offline:
             text += f", {offline} offline"
-        unnamed = any(not item.named for item in self._session.config.rooms)
-        unnamed |= any(not item.named for item in self._session.config.groups)
+        unnamed = any(item.name_from == "placeholder" for item in self._session.config.rooms)
+        unnamed |= any(item.name_from == "placeholder" for item in self._session.config.groups)
         return text + (". Select a room or group to see it blink and name it." if unnamed else ".")
 
     # -- tree -------------------------------------------------------------------
@@ -216,15 +217,15 @@ class SyncWindow:
 
     def _status(self, item: Room | Group | Light) -> str:
         if isinstance(item, Light):
-            if item.mac not in self._session.online:
+            if item.id not in self._session.online:
                 return "offline"
-            return item.ip if item.group_id else f"{item.ip}, no group"
+            return item.address if item.group_id else f"{item.address}, no group"
         if isinstance(item, Group):
             count = len(self._session.config.lights_in("group", item.id))
         else:
             count = len(self._session.config.lights_in("room", item.id))
         text = f"{count} light{'s' * (count != 1)}"
-        return text if item.named else f"{text}, needs a name"
+        return text if item.name_from != "placeholder" else f"{text}, needs a name"
 
     def _current(self) -> Room | Group | Light | None:
         return self._items.get(self._selected) if self._selected else None
@@ -274,13 +275,13 @@ class SyncWindow:
             lights = config.lights_in("room", item.id)
         else:
             lights = []
-        self._blinker.blink([light for light in lights if light.mac in self._session.online])
+        self._blinker.blink([light for light in lights if light.id in self._session.online])
 
     def _update_buttons(self) -> None:
         item = self._current()
         config = self._session.config
         light = item if isinstance(item, Light) else None
-        offline = light is not None and light.mac not in self._session.online
+        offline = light is not None and light.id not in self._session.online
         states = {
             self._search_button: not self._searching,
             self._rename_button: item is not None,

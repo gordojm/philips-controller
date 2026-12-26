@@ -18,16 +18,16 @@ COMMAND = f'"{EXECUTABLE}" -I -m philips_controller.windowed'
 
 
 def with_actions(config, count):
-    step = Step("all", {"state": True, "sceneId": 15})
+    step = Step("all", scene="Focus")
     config.quick_actions = [QuickAction(f"Action {n}", [step]) for n in range(count)]
     return config
 
 
 def two_rooms():
     config = make_config()
-    config.rooms.append(Room("r2", "Attic", True))
-    config.groups.append(Group("g2", "Beams", True))
-    config.lights.append(Light("bb", "127.0.0.9", "Beam", "r2", "g2", True))
+    config.rooms.append(Room("r2", "Attic", "user"))
+    config.groups.append(Group("g2", "Beams", "user"))
+    config.lights.append(Light("bb", "wiz", "Beam", "r2", group_id="g2"))
     return config
 
 
@@ -68,7 +68,7 @@ class BuildMenuTest(unittest.TestCase):
 
     def test_every_entry_is_a_valid_command(self):
         for config in (with_actions(make_config(), 2), two_rooms()):
-            controller = Controller(config, None)
+            controller = Controller(config, {})
             for entry in entries(build_menu(config)):
                 with self.subTest(entry.args):
                     name, *rest = entry.args
@@ -112,7 +112,7 @@ class ContextMenuTest(RegistryTestCase):
 
     def test_special_characters(self):
         config = make_config()
-        config.quick_actions = [QuickAction('50% "Rock & Roll"', [Step("all", {"state": True})])]
+        config.quick_actions = [QuickAction('50% "Rock & Roll"', [Step("all", scene="Focus")])]
         context_menu.install(config, self.root)
         item = r"PhilipsController\shell\00"
         self.assertEqual(self.read(item, "MUIVerb"), '50% "Rock && Roll"')

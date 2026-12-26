@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from tests.fakes import FakeTransport, make_config, start_bulbs
+from tests.fakes import make_config, start_bulbs, wiz_network
 from philips_controller.cli import CANCELLED, FAILED, OK, App, UsageError, run_for_window
 from philips_controller.config import ConfigStore, QuickAction, Step
 
@@ -15,15 +15,15 @@ class CliTest(unittest.TestCase):
         self.saved = mock.Mock()
         self.store = ConfigStore(Path(folder.name) / "config.json", on_save=self.saved)
         self.bulbs = start_bulbs(self, 3)
-        self.transport = FakeTransport(self.bulbs, attempts=1)
+        self.network = wiz_network(self.bulbs, attempts=1)
         config = make_config()
         config.quick_actions = [
-            QuickAction("Movie night", [Step("group", {"state": True, "dimming": 15}, "g1")])
+            QuickAction("Movie night", [Step("group", "g1", {"wiz": {"state": True, "dimming": 15}})])
         ]
         self.store.save(config)
         self.saved.reset_mock()
         self.lines = []
-        self.app = App(self.store, self.transport, output=self.lines.append)
+        self.app = App(self.store, self.network, output=self.lines.append)
 
     def levels(self):
         return [b.pilot["dimming"] if b.pilot["state"] else 0 for b in self.bulbs]
@@ -66,11 +66,11 @@ class CliTest(unittest.TestCase):
 
     def test_menu_commands_only_report_real_problems(self):
         def run(*args):
-            return run_for_window(args, self.store, self.transport)
+            return run_for_window(args, self.store, self.network)
 
         self.assertIsNone(run("all", "on"))
         self.bulbs[0].close()
-        self.transport.bulbs = self.bulbs[1:]
+        self.network._transport.bulbs = self.bulbs[1:]
         self.assertIsNone(run("all", "on"), "some lights answered")
         self.assertIn("Lamp 0: no answer", run("Lamp 0", "on"))
         self.assertIn("no quick action", run("run", "gone"))
@@ -97,6 +97,6 @@ class CliTest(unittest.TestCase):
     def test_unreachable(self):
         for bulb in self.bulbs:
             bulb.close()
-        self.transport.bulbs = []
+        self.network._transport.bulbs = []
         self.assertEqual(self.app.run(["on"]), FAILED)
         self.assertEqual(len(self.lines), 3)

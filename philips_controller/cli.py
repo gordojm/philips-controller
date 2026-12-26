@@ -9,8 +9,8 @@ from philips_controller.capture import CaptureError, capture, check_name, save_a
 from philips_controller.commands import parse_command
 from philips_controller.config import Config, ConfigError, ConfigMissing, ConfigStore, Light, QuickAction
 from philips_controller.controller import Controller, Outcome
-from philips_controller.pilot import describe, follows_rhythm
-from philips_controller.protocol import Transport
+from philips_controller.network import Network
+from philips_controller.systems.base import SYSTEM_LABELS, LightState, LightSystemError
 from philips_controller.sync import SyncError, SyncSession
 
 USAGE = """\
@@ -44,26 +44,28 @@ Setup:
 """
 
 OK, FAILED, USAGE_ERROR, CANCELLED = 0, 1, 2, 3
-NO_ANSWER = "no answer (switched off at the wall, or not on this network)"
+NO_ANSWER = "no answer (no power, or not on this network)"
 
 
 class UsageError(Exception):
     """The command line makes no sense. The message is meant for the user."""
 
 
-EXPECTED_ERRORS = (UsageError, ConfigError, SyncError, CaptureError, FileNotFoundError)
+EXPECTED_ERRORS = (
+    UsageError, ConfigError, SyncError, CaptureError, LightSystemError, FileNotFoundError,
+)
 
 
 class App:
     def __init__(
         self,
         store: ConfigStore,
-        transport: Transport,
+        network: Network,
         output: Callable[[str], object] = print,
         windowed: bool = False,
     ):
         self.store = store
-        self.transport = transport
+        self.network = network
         self._print = output
         self._windowed = windowed
 
@@ -95,13 +97,16 @@ class App:
         }
         if first in setup_commands:
             return setup_commands[first](config, rest)
-        return self._control(Controller(config, self.transport, self.store), args)
+        return self._control(self._controller(config), args)
+
+    def _controller(self, config: Config) -> Controller:
+        return Controller(config, self.network.systems(config, self.store))
 
     def sync(self) -> Config | None:
         from philips_controller.sync_window import sync  # tkinter is slow to import
 
         is_first = not self.store.path.exists()
-        config = sync(self.store, self.transport)
+        config = sync(self.store, self.network)
         self._print(f"Saved to {self.store.path}" if config else "Nothing was saved.")
         if config and is_first:
             self._offer_extras(config)
@@ -163,14 +168,15 @@ class App:
 
         instance = SingleInstance()
         if instance.acquired:
-            Tray(self.store, lambda args: run_for_window(args, self.store, self.transport)).run()
+            Tray(self.store, lambda args: run_for_window(args, self.store, self.network)).run()
         instance.release()
         return OK
 
     def _actions(self, config: Config, _args: Sequence[str]) -> int:
+        systems = self._controller(config).systems
         for action in config.quick_actions:
             self._print(action.name)
-            for line in summarize(config, action):
+            for line in summarize(config, action, systems):
                 self._print(f"  {line}")
         return OK
 
@@ -178,8 +184,8 @@ class App:
         if not args:
             from philips_controller.capture_window import CaptureWindow
 
-            return OK if CaptureWindow(self.store, self.transport).show() else CANCELLED
-        controller = Controller(config, self.transport, self.store)
+            return OK if CaptureWindow(self.store, self.network).show() else CANCELLED
+        controller = self._controller(config)
         name = check_name(config, " ".join(args))
         existing = controller.find_action(name)
         if existing and input(f'Replace "{existing.name}"? [y/N] ').strip().lower() != "y":
@@ -189,7 +195,7 @@ class App:
         save_action(config, action)
         self.store.save(config)
         self._print(f'Saved "{action.name}":')
-        for line in summarize(config, action):
+        for line in summarize(config, action, controller.systems):
             self._print(f"  {line}")
         return OK
 
@@ -202,11 +208,11 @@ class App:
 
     def _run_action(self, config: Config, args: Sequence[str]) -> int:
         action = self._find_action(config, args)
-        return self._report(Controller(config, self.transport, self.store).run_action(action))
+        return self._report(self._controller(config).run_action(action))
 
     def _find_action(self, config: Config, args: Sequence[str]) -> QuickAction:
         name = " ".join(args)
-        action = Controller(config, self.transport).find_action(name)
+        action = self._controller(config).find_action(name)
         if action is None:
             raise UsageError(f'There is no quick action called "{name}".')
         return action
@@ -224,14 +230,14 @@ class App:
                 return self._info(controller, lights)
             if split == 0 and (action := controller.find_action(rest)):
                 return self._report(controller.run_action(action))
-            if command := parse_command(rest):
+            if command := parse_command(rest, (scene.name for scene in controller.config.scenes)):
                 return self._report(controller.run(command, lights))
         raise UsageError(f'I don\'t understand "{" ".join(args)}".')
 
     def _status(self, controller: Controller, lights: list[Light]) -> int:
-        pilots = controller.read(lights)
+        states, problems = controller.read(lights)
         width = max((len(light.name) for light in lights), default=0)
-        macs = {light.mac for light in lights}
+        chosen = {light.id for light in lights}
         for room in controller.config.rooms:
             sections = [
                 (group.name, controller.config.lights_in("group", group.id))
@@ -239,48 +245,55 @@ class App:
             ]
             sections.append(("no group", controller.config.single_lights(room.id)))
             for title, members in sections:
-                members = [x for x in members if x.mac in macs and x.room_id == room.id]
+                members = [x for x in members if x.id in chosen and x.room_id == room.id]
                 if members:
                     self._print(f"{room.name} / {title}")
                 for light in members:
-                    pilot = pilots[light.mac]
-                    self._print(f"  {light.name:{width}}  {describe(pilot) if pilot else NO_ANSWER}")
-        return OK if any(pilots.values()) else FAILED
+                    state = states.get(light.id)
+                    self._print(f"  {light.name:{width}}  {state.text if state else NO_ANSWER}")
+        return self._finish_reading(states, problems)
 
     def _info(self, controller: Controller, lights: list[Light]) -> int:
-        pilots = controller.read(lights)
-        systems = self.transport.request_many(
-            {light.ip: ("getSystemConfig", {}) for light in lights if pilots[light.mac]}
-        )
+        states, problems = controller.read(lights)
         for light in lights:
-            self._print(light.name)
-            pilot = pilots[light.mac]
-            if not pilot:
+            self._print(f"{light.name} ({SYSTEM_LABELS[light.system]})")
+            state = states.get(light.id)
+            if not state:
                 self._print(f"  {NO_ANSWER}")
                 continue
-            system = systems.get(light.ip, {}).get("result", {})
-            self._print(f"  state     {describe(pilot)}")
-            self._print(f"  rhythm    {'active' if follows_rhythm(pilot) else 'not active'}")
-            self._print(f"  signal    {pilot.get('rssi', '?')} dBm")
-            self._print(f"  range     {light.min_temp}-{light.max_temp}K")
-            self._print(f"  firmware  {system.get('fwVersion', '?')} ({system.get('moduleName', '?')})")
-            self._print(f"  address   {light.ip} ({light.mac})")
-        return OK if any(pilots.values()) else FAILED
+            details = {"state": state.text, **state.details}
+            if light.min_temp:
+                details["range"] = f"{light.min_temp}-{light.max_temp}K"
+            if light.address:
+                details["address"] = f"{light.address} ({light.id})"
+            for name, value in details.items():
+                self._print(f"  {name:9} {value}")
+        return self._finish_reading(states, problems)
+
+    def _finish_reading(self, states: dict[str, LightState], problems: list[str]) -> int:
+        for problem in problems:
+            self._print(problem)
+        return OK if states else FAILED
 
     def _report(self, outcomes: list[Outcome]) -> int:
+        if outcomes and not any(outcome.supported for outcome in outcomes):
+            self._print("None of these lights can do that.")
+            return FAILED
+        shared: set[str] = set()  # a bridge problem affects many lights, but is told once
         for outcome in outcomes:
             if not outcome.reached:
                 self._print(f"{outcome.light.name}: {NO_ANSWER}")
-            elif outcome.error:
+            elif outcome.error and outcome.error not in shared:
+                shared.add(outcome.error)
                 self._print(f"{outcome.light.name}: {outcome.error}")
         return OK if any(outcome.ok for outcome in outcomes) else FAILED
 
 
-def run_for_window(args: Sequence[str], store: ConfigStore, transport: Transport) -> str | None:
+def run_for_window(args: Sequence[str], store: ConfigStore, network: Network) -> str | None:
     """Run a menu command. Returns the problem to show, or None if it worked."""
     lines: list[str] = []
     try:
-        code = App(store, transport, output=lines.append, windowed=True).run(args)
+        code = App(store, network, output=lines.append, windowed=True).run(args)
     except EXPECTED_ERRORS as error:
         return str(error)
     return None if code in (OK, CANCELLED) else "\n".join(lines)
@@ -296,7 +309,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(errors="replace")  # names may not fit the console's encoding
     try:
-        return App(_open_store(), Transport()).run(sys.argv[1:] if argv is None else argv)
+        return App(_open_store(), Network()).run(sys.argv[1:] if argv is None else argv)
     except UsageError as error:
         print(f"{error}\nRun 'lights help' to see the commands.", file=sys.stderr)
         return USAGE_ERROR
@@ -307,7 +320,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 def main_windowed() -> int:
     """There is no console here, so problems show in a message box."""
-    problem = run_for_window(sys.argv[1:], _open_store(), Transport())
+    problem = run_for_window(sys.argv[1:], _open_store(), Network())
     if problem is not None:
         windows.show_warning(problem or "Something went wrong.")
         return FAILED

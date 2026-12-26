@@ -1,15 +1,17 @@
-"""Runs commands on the user's lights."""
+"""Runs commands on the user's lights, whatever system they belong to."""
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from typing import Any
+from typing import TypeVar
 
 from philips_controller.commands import Command
-from philips_controller.config import Config, ConfigStore, Light, QuickAction
-from philips_controller.pilot import Pilot
-from philips_controller.protocol import Params, Reply, Transport
+from philips_controller.config import Config, Light, QuickAction, Settings
+from philips_controller.systems.base import Change, LightState, LightSystem, LightSystemError
 from philips_controller.text import normalize
+
+T = TypeVar("T")
 
 
 @dataclass(frozen=True)
@@ -17,19 +19,19 @@ class Outcome:
     """What happened with one light."""
 
     light: Light
-    reached: bool
+    reached: bool = True
+    supported: bool = True
     error: str | None = None
 
     @property
     def ok(self) -> bool:
-        return self.reached and self.error is None
+        return self.reached and self.supported and self.error is None
 
 
 class Controller:
-    def __init__(self, config: Config, transport: Transport, store: ConfigStore | None = None):
+    def __init__(self, config: Config, systems: Mapping[str, LightSystem]):
         self.config = config
-        self.transport = transport
-        self.store = store
+        self.systems = systems
 
     def find_target(self, name: str) -> list[Light] | None:
         """Lights behind a room, group or light name, or None if nothing has that name."""
@@ -52,90 +54,91 @@ class Controller:
         actions = self.config.quick_actions
         return next((a for a in actions if normalize(a.name) == wanted), None)
 
-    def read(self, lights: Iterable[Light]) -> dict[str, Pilot | None]:
-        """Current state of each light by MAC, or None if it does not answer."""
-        lights = list(lights)
-        replies = self._ask({light.mac: ("getPilot", {}) for light in lights})
-        return {light.mac: replies.get(light.mac, {}).get("result") for light in lights}
+    def read(self, lights: Iterable[Light]) -> tuple[dict[str, LightState], list[str]]:
+        """Current state by light id, without the ones that do not answer, and any problems."""
+        by_system: dict[str, list[Light]] = {}
+        for light in lights:
+            by_system.setdefault(light.system, []).append(light)
+        results = self._in_parallel(
+            {name: lambda s, group=group: s.read(group) for name, group in by_system.items()}
+        )
+        states: dict[str, LightState] = {}
+        problems = []
+        for result in results.values():
+            if isinstance(result, LightSystemError):
+                problems.append(str(result))
+            else:
+                states |= result
+        return states, problems
 
     def run(self, command: Command, lights: Iterable[Light]) -> list[Outcome]:
         lights = list(lights)
-        pilots = self.read(lights) if command.needs_state else {light.mac: {} for light in lights}
-        any_on = any(pilot and pilot.get("state") for pilot in pilots.values())
-        params = {
-            light.mac: command.params(light, pilots[light.mac], any_on)
-            for light in lights
-            if pilots[light.mac] is not None
-        }
-        outcomes = self.apply({mac: p for mac, p in params.items() if p is not None})
-        unchanged = {mac for mac, p in params.items() if p is None}
-        done = {outcome.light.mac: outcome for outcome in outcomes}
-        return [
-            done.get(light.mac) or Outcome(light, reached=light.mac in unchanged)
-            for light in lights
-        ]
+        states = self.read(lights)[0] if command.needs_state else {}
+        any_on = any(state.on for state in states.values())
+        outcomes: dict[str, Outcome] = {}
+        settings: dict[str, Settings] = {}
+        for light in lights:
+            if command.needs_state and light.id not in states:
+                outcomes[light.id] = Outcome(light, reached=False)
+                continue
+            change = command.change(states.get(light.id), any_on)
+            if change is None:
+                outcomes[light.id] = Outcome(light)
+            elif (translated := self.systems[light.system].translate(light, change)) is None:
+                outcomes[light.id] = Outcome(light, supported=False)
+            else:
+                settings[light.id] = translated
+        outcomes |= {outcome.light.id: outcome for outcome in self.apply(settings)}
+        return [outcomes[light.id] for light in lights]
 
     def run_action(self, action: QuickAction) -> list[Outcome]:
-        params: dict[str, Params] = {}
+        settings: dict[str, Settings] = {}
+        unsupported: dict[str, Outcome] = {}
         for step in action.steps:
             for light in self.config.lights_in(step.target, step.target_id):
-                params[light.mac] = step.params
-        return self.apply(params)
+                if step.scene is not None:
+                    chosen = self.systems[light.system].translate(light, Change(scene=step.scene))
+                else:
+                    chosen = step.settings.get(light.system)
+                if chosen is None:
+                    unsupported[light.id] = Outcome(light, supported=False)
+                else:
+                    settings[light.id] = chosen
+        skipped = [outcome for light_id, outcome in unsupported.items() if light_id not in settings]
+        return [*self.apply(settings), *skipped]
 
-    def apply(self, params_by_mac: Mapping[str, Params]) -> list[Outcome]:
-        replies = self._ask({mac: ("setPilot", params) for mac, params in params_by_mac.items()})
+    def apply(self, settings: Mapping[str, Settings]) -> list[Outcome]:
+        lights = {light.id: light for light in self.config.lights if light.id in settings}
+        by_system: dict[str, dict[str, Settings]] = {}
+        for light in lights.values():
+            by_system.setdefault(light.system, {})[light.id] = settings[light.id]
+        results = self._in_parallel(
+            {name: lambda s, chosen=chosen: s.apply(chosen) for name, chosen in by_system.items()}
+        )
         outcomes = []
-        for mac in params_by_mac:
-            light, reply = self._light(mac), replies.get(mac)
-            error = _error_text(reply) if reply else None
-            outcomes.append(Outcome(light, reached=reply is not None, error=error))
+        for name, chosen in by_system.items():
+            result = results[name]
+            for light_id in chosen:
+                if isinstance(result, LightSystemError):
+                    outcomes.append(Outcome(lights[light_id], error=str(result)))
+                elif light_id in result:
+                    outcomes.append(Outcome(lights[light_id], error=result[light_id]))
+                else:
+                    outcomes.append(Outcome(lights[light_id], reached=False))
         return outcomes
 
-    def _light(self, mac: str) -> Light:
-        light = self.config.light(mac)
-        if light is None:
-            raise KeyError(mac)
-        return light
+    def _in_parallel(
+        self, work: Mapping[str, Callable[[LightSystem], T]]
+    ) -> dict[str, T | LightSystemError]:
+        """Run once per system at the same time, so a slow one does not hold up the others."""
 
-    def _ask(self, requests: Mapping[str, tuple[str, Params]]) -> dict[str, Reply]:
-        """Send requests by MAC. Lights that moved to another IP are looked up again."""
-        replies = self._ask_known_addresses(requests)
-        missing = {mac: request for mac, request in requests.items() if mac not in replies}
-        if missing and self._refresh_addresses(missing):
-            replies |= self._ask_known_addresses(missing)
-        return replies
+        def attempt(name: str) -> T | LightSystemError:
+            try:
+                return work[name](self.systems[name])
+            except LightSystemError as error:
+                return error
 
-    def _ask_known_addresses(self, requests: Mapping[str, tuple[str, Params]]) -> dict[str, Reply]:
-        by_ip = {
-            ip: (mac, request) for mac, request in requests.items() if (ip := self._light(mac).ip)
-        }
-        answers = self.transport.request_many({ip: r for ip, (_, r) in by_ip.items()})
-        replies = {}
-        for ip, reply in answers.items():
-            mac = by_ip[ip][0]
-            result: Any = reply.get("result")
-            answering_mac = result.get("mac", mac) if isinstance(result, dict) else mac
-            if answering_mac == mac:  # otherwise the router gave this IP to another bulb
-                replies[mac] = reply
-        return replies
-
-    def _refresh_addresses(self, macs: Iterable[str]) -> bool:
-        macs = set(macs)
-        changed = {}
-        for ip, system in self.transport.discover(seconds=1.2, wanted=macs).items():
-            light = self.config.light(system["mac"])
-            if light and light.ip != ip:
-                for other in self.config.lights:
-                    if other.ip == ip:  # its old address: unknown until it answers again
-                        other.ip = changed[other.mac] = ""
-                light.ip = changed[light.mac] = ip
-        if changed and self.store:
-            self.store.update_addresses(changed)
-        return any(changed.get(mac) for mac in macs)
-
-
-def _error_text(reply: Reply) -> str | None:
-    error = reply.get("error")
-    if not error:
-        return None
-    return str(error.get("message", error)) if isinstance(error, dict) else str(error)
+        if len(work) < 2:
+            return {name: attempt(name) for name in work}
+        with ThreadPoolExecutor(max_workers=len(work)) as pool:
+            return dict(zip(work, pool.map(attempt, work)))

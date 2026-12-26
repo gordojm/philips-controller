@@ -7,7 +7,8 @@ import threading
 import time
 
 from philips_controller.config import Config, Group, Light, Room
-from philips_controller.protocol import Transport
+from philips_controller.network import Network
+from philips_controller.systems.wiz.protocol import Transport
 
 
 class FakeBulb:
@@ -89,6 +90,10 @@ class FakeTransport(Transport):
     scan = discover
 
 
+def wiz_network(bulbs: list[FakeBulb], **options) -> Network:
+    return Network(FakeTransport(bulbs, **options))
+
+
 def start_bulbs(test, count: int, **options) -> list[FakeBulb]:
     bulbs: list[FakeBulb] = []
     for number in range(count):
@@ -102,12 +107,12 @@ def start_bulbs(test, count: int, **options) -> list[FakeBulb]:
 def make_config(count: int = 3) -> Config:
     """One room with a group of two lights; the rest are single lights."""
     return Config(
-        rooms=[Room("r1", "Studio", True)],
-        groups=[Group("g1", "Shelves", True)],
+        rooms=[Room("r1", "Studio", "user")],
+        groups=[Group("g1", "Shelves", "user")],
         lights=[
             Light(
-                f"aa000000000{n}", f"127.0.0.{n + 2}", f"Lamp {n}", "r1",
-                group_id="g1" if n < 2 else None, named=True,
+                f"aa000000000{n}", "wiz", f"Lamp {n}", "r1", address=f"127.0.0.{n + 2}",
+                group_id="g1" if n < 2 else None, name_from="user", min_temp=2200, max_temp=6500,
             )
             for n in range(count)
         ],

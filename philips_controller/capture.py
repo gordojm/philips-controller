@@ -2,12 +2,11 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from typing import Any
 
-from philips_controller.commands import RESERVED, Scene, parse_command
-from philips_controller.config import Config, Light, QuickAction, Step
+from philips_controller.commands import RESERVED, SceneByName, parse_command
+from philips_controller.config import Config, Light, QuickAction, Settings, Step
 from philips_controller.controller import Controller
-from philips_controller.pilot import Pilot, describe, to_params
+from philips_controller.systems.base import SYSTEM_LABELS, LightSystem
 from philips_controller.text import normalize
 
 
@@ -21,12 +20,13 @@ def capture(controller: Controller, name: str, lights: Iterable[Light]) -> Quick
     lights = list(lights)
     if not lights:
         raise CaptureError("Choose at least one group or light.")
-    pilots = controller.read(lights)
-    silent = [light.name for light in lights if not pilots[light.mac]]
+    states, problems = controller.read(lights)
+    silent = [light.name for light in lights if light.id not in states]
     if silent:
-        raise CaptureError(f"No answer from: {', '.join(silent)}. Nothing was saved.")
-    states = {light.mac: to_params(pilots[light.mac]) for light in lights}
-    return QuickAction(name, build_steps(controller.config, states))
+        reasons = "".join(f"\n{problem}" for problem in problems)
+        raise CaptureError(f"No answer from: {', '.join(silent)}. Nothing was saved.{reasons}")
+    settings = {light.id: states[light.id].settings for light in lights}
+    return QuickAction(name, build_steps(controller.config, settings))
 
 
 def check_name(config: Config, name: str) -> str:
@@ -35,7 +35,7 @@ def check_name(config: Config, name: str) -> str:
         raise CaptureError("Type a name first.")
     command = parse_command(name)
     # Scene names are fine: a captured "Focus" is a personal version of the scene.
-    is_command = command is not None and not isinstance(command, Scene)
+    is_command = command is not None and not isinstance(command, SceneByName)
     if is_command or normalize(name).split(" ")[0] in RESERVED:
         raise CaptureError(f'"{name}" is a command. Choose another name.')
     for item in (*config.rooms, *config.groups, *config.lights):
@@ -44,23 +44,23 @@ def check_name(config: Config, name: str) -> str:
     return name
 
 
-def build_steps(config: Config, states: Mapping[str, dict[str, Any]]) -> list[Step]:
-    """Describe the states with as few steps as possible: all, then rooms, groups, lights."""
-    remaining = dict(states)
+def build_steps(config: Config, settings: Mapping[str, Settings]) -> list[Step]:
+    """Describe the lights with as few steps as possible: all, then rooms, groups, lights."""
+    remaining = dict(settings)
     steps = []
     targets = [("all", None)]
     targets += [("room", room.id) for room in config.rooms]
     targets += [("group", group.id) for group in config.groups]
-    targets += [("light", light.mac) for light in config.lights]
+    targets += [("light", light.id) for light in config.lights]
     for target, target_id in targets:
-        macs = [light.mac for light in config.lights_in(target, target_id)]
-        if not macs or any(mac not in remaining for mac in macs):
+        lights = config.lights_in(target, target_id)
+        if not lights or any(light.id not in remaining for light in lights):
             continue
-        params = remaining[macs[0]]
-        if all(remaining[mac] == params for mac in macs):
-            steps.append(Step(target, params, target_id))
-            for mac in macs:
-                del remaining[mac]
+        by_system = {light.system: remaining[light.id] for light in lights}
+        if all(remaining[light.id] == by_system[light.system] for light in lights):
+            steps.append(Step(target, target_id, by_system))
+            for light in lights:
+                del remaining[light.id]
     return steps
 
 
@@ -73,14 +73,17 @@ def save_action(config: Config, action: QuickAction) -> None:
     config.quick_actions.append(action)
 
 
-def summarize(config: Config, action: QuickAction) -> list[str]:
-    names = {item.id: item.name for item in (*config.rooms, *config.groups)}
-    names |= {light.mac: light.name for light in config.lights}
-    return [
-        f"{names.get(step.target_id, 'All lights')}: {_describe_params(step.params)}"
-        for step in action.steps
-    ]
+def summarize(
+    config: Config, action: QuickAction, systems: Mapping[str, LightSystem]
+) -> list[str]:
+    names = {item.id: item.name for item in (*config.rooms, *config.groups, *config.lights)}
 
+    def words(step: Step) -> str:
+        if step.scene is not None:
+            return f"scene {step.scene}"
+        texts = {name: systems[name].describe(s) for name, s in step.settings.items()}
+        if len(set(texts.values())) == 1:
+            return next(iter(texts.values()))
+        return ", ".join(f"{SYSTEM_LABELS[name]} {text}" for name, text in texts.items())
 
-def _describe_params(params: Pilot) -> str:
-    return "rhythm" if params == {"state": True} else describe(params)
+    return [f"{names.get(step.target_id, 'All lights')}: {words(step)}" for step in action.steps]

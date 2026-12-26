@@ -1,16 +1,22 @@
 import unittest
 
 from philips_controller.commands import (
-    Brightness, BrightnessStep, Power, Scene, Temperature, Toggle, is_reserved, parse_command,
+    Brightness, BrightnessStep, Power, SceneByName, Temperature, Toggle, is_reserved, parse_command,
 )
-from philips_controller.config import Light
-from philips_controller.pilot import describe, to_params
+from philips_controller.config import Config, Light
+from philips_controller.systems.base import LightState
+from philips_controller.systems.wiz.pilot import describe, to_params
+from philips_controller.systems.wiz.system import WizSystem
 
-LIGHT = Light("aa", "", "Lamp", "r1")
+LIGHT = Light("aa", "wiz", "Lamp", "r1", min_temp=2200, max_temp=6500)
 
 
 def params(text, pilot=None, any_on=False):
-    return parse_command(text).params(LIGHT, pilot or {}, any_on)
+    """What a WiZ bulb would receive."""
+    pilot = pilot or {}
+    state = LightState(bool(pilot.get("state")), pilot.get("dimming"), "", {})
+    change = parse_command(text).change(state, any_on)
+    return change and WizSystem(Config(), None).translate(LIGHT, change)
 
 
 class ParseTest(unittest.TestCase):
@@ -18,8 +24,9 @@ class ParseTest(unittest.TestCase):
         cases = {
             "on": Power(True), "OFF": Power(False), "toggle": Toggle(), "50": Brightness(50),
             "50%": Brightness(50), "3000K": Temperature(3000), "+": BrightnessStep(10),
-            "-": BrightnessStep(-10), "Focus": Scene(15), "warm white": Scene(11),
-            "TV_time": Scene(18),
+            "-": BrightnessStep(-10), "Focus": SceneByName("focus"),
+            "warm white": SceneByName("warm white"),
+            "TV_time": SceneByName("tv time"),
         }
         for text, expected in cases.items():
             with self.subTest(text):
@@ -29,6 +36,14 @@ class ParseTest(unittest.TestCase):
         for text in ("", "banana", "50x", "-5"):
             with self.subTest(text):
                 self.assertIsNone(parse_command(text))
+
+    def test_scenes(self):
+        self.assertEqual(params("focus"), {"state": True, "sceneId": 15})
+        self.assertIsNone(parse_command("arctic"))
+        self.assertEqual(parse_command("Arctic", ["ARCTIC"]), SceneByName("arctic"))
+        self.assertIsNone(
+            WizSystem(Config(), None).translate(LIGHT, SceneByName("arctic").change(None, False))
+        )
 
     def test_reserved_names(self):
         for name in ("Focus", "on", "50", "Sync", "all", "all lamps"):

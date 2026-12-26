@@ -7,21 +7,21 @@ from tkinter import messagebox, ttk
 from philips_controller.capture import CaptureError, capture, save_action, summarize
 from philips_controller.config import ConfigStore, Light
 from philips_controller.controller import Controller
-from philips_controller.protocol import Transport
+from philips_controller.network import Network
 from philips_controller.sync_window import use_native_resolution
 
 TITLE = "Philips Controller - Capture quick action"
 INSTRUCTIONS = (
-    "1. Run the quick action in the WiZ app on your phone.\n"
+    "1. Set the lights with the WiZ or Hue app on your phone.\n"
     "2. Wait until the lights have changed.\n"
     "3. Name it, choose which lights it controls, and click Capture."
 )
 
 
 class CaptureWindow:
-    def __init__(self, store: ConfigStore, transport: Transport):
+    def __init__(self, store: ConfigStore, network: Network):
         self._store = store
-        self._transport = transport
+        self._network = network
         self._saved = False
         config = store.load()
 
@@ -66,19 +66,19 @@ class CaptureWindow:
         self._choices.append((chosen, lights))
 
     def _capture(self) -> None:
-        macs = {light.mac for chosen, lights in self._choices if chosen.get() for light in lights}
+        ids = {light.id for chosen, lights in self._choices if chosen.get() for light in lights}
         config = self._store.load()  # it may have changed while the dialog was open
-        controller = Controller(config, self._transport, self._store)
+        controller = Controller(config, self._network.systems(config, self._store))
         self._root.configure(cursor="wait")
         self._root.update_idletasks()
         try:
-            action = capture(controller, self._name.get(), [x for x in config.lights if x.mac in macs])
+            action = capture(controller, self._name.get(), [x for x in config.lights if x.id in ids])
         except CaptureError as error:
             messagebox.showwarning(TITLE, str(error), parent=self._root)
             return
         finally:
             self._root.configure(cursor="")
-        summary = "\n".join(summarize(config, action))
+        summary = "\n".join(summarize(config, action, controller.systems))
         existing = controller.find_action(action.name)
         if existing and not messagebox.askokcancel(
             TITLE, f'Replace "{existing.name}"?\n\n{summary}', default="cancel", parent=self._root
