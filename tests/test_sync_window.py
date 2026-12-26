@@ -5,10 +5,10 @@ from pathlib import Path
 from unittest import mock
 
 from tests.fakes import FakeTransport, start_bulbs, wait_until
-from wiz_controller import blink
-from wiz_controller.config import ConfigStore
-from wiz_controller.sync import SyncSession
-from wiz_controller.sync_window import SyncWindow
+from philips_controller import blink
+from philips_controller.config import ConfigStore
+from philips_controller.sync import SyncSession
+from philips_controller.sync_window import SyncWindow
 
 
 class SelectionTest(unittest.TestCase):

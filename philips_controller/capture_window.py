@@ -4,13 +4,13 @@ from __future__ import annotations
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-from wiz_controller.capture import CaptureError, capture, save_action, summarize
-from wiz_controller.config import ConfigStore, Light
-from wiz_controller.controller import Controller
-from wiz_controller.protocol import Transport
-from wiz_controller.sync_window import use_native_resolution
+from philips_controller.capture import CaptureError, capture, save_action, summarize
+from philips_controller.config import ConfigStore, Light
+from philips_controller.controller import Controller
+from philips_controller.protocol import Transport
+from philips_controller.sync_window import use_native_resolution
 
-TITLE = "WiZ Controller - Capture quick action"
+TITLE = "Philips Controller - Capture quick action"
 INSTRUCTIONS = (
     "1. Run the quick action in the WiZ app on your phone.\n"
     "2. Wait until the lights have changed.\n"

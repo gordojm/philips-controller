@@ -2,8 +2,8 @@ import unittest
 from unittest import mock
 
 from tests.fakes import FakeTransport, make_config, start_bulbs, wait_until
-from wiz_controller import blink
-from wiz_controller.blink import LEVEL_STEP, LOWEST_LEVEL, Blinker, ramp
+from philips_controller import blink
+from philips_controller.blink import LEVEL_STEP, LOWEST_LEVEL, Blinker, ramp
 
 STATES = {
     "on": {"state": True, "temp": 3000, "dimming": 60},

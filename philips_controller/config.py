@@ -93,7 +93,7 @@ class Config:
 
 def default_path() -> Path:
     base = os.environ.get("APPDATA") or Path.home() / ".config"
-    return Path(base) / "wiz-controller" / "config.json"
+    return Path(base) / "philips-controller" / "config.json"
 
 
 class ConfigStore:
@@ -107,7 +107,7 @@ class ConfigStore:
         try:
             raw = json.loads(self.path.read_text(encoding="utf-8"))
         except FileNotFoundError:
-            raise ConfigMissing("No lights set up yet. Run: wiz sync") from None
+            raise ConfigMissing("No lights set up yet. Run: lights sync") from None
         except (OSError, ValueError) as error:
             raise ConfigError(f"Cannot read {self.path}: {error}") from error
         try:

@@ -10,11 +10,11 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any
 
-from wiz_controller.commands import is_reserved
-from wiz_controller.config import Config, Group, Light, QuickAction, Room, Step
-from wiz_controller.protocol import Transport
-from wiz_controller.scenes import SCENES
-from wiz_controller.text import normalize
+from philips_controller.commands import is_reserved
+from philips_controller.config import Config, Group, Light, QuickAction, Room, Step
+from philips_controller.protocol import Transport
+from philips_controller.scenes import SCENES
+from philips_controller.text import normalize
 
 DEFAULT_ROOM_ID = "default"
 

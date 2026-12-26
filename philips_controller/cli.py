@@ -1,20 +1,20 @@
-"""Command line: `wiz [room, group or light] COMMAND`."""
+"""Command line: `lights [room, group or light] COMMAND`."""
 from __future__ import annotations
 
 import sys
 from collections.abc import Callable, Sequence
 
-from wiz_controller import context_menu, startup, windows
-from wiz_controller.capture import CaptureError, capture, check_name, save_action, summarize
-from wiz_controller.commands import parse_command
-from wiz_controller.config import Config, ConfigError, ConfigMissing, ConfigStore, Light, QuickAction
-from wiz_controller.controller import Controller, Outcome
-from wiz_controller.pilot import describe, follows_rhythm
-from wiz_controller.protocol import Transport
-from wiz_controller.sync import SyncError, SyncSession
+from philips_controller import context_menu, migration, startup, windows
+from philips_controller.capture import CaptureError, capture, check_name, save_action, summarize
+from philips_controller.commands import parse_command
+from philips_controller.config import Config, ConfigError, ConfigMissing, ConfigStore, Light, QuickAction
+from philips_controller.controller import Controller, Outcome
+from philips_controller.pilot import describe, follows_rhythm
+from philips_controller.protocol import Transport
+from philips_controller.sync import SyncError, SyncSession
 
 USAGE = """\
-Usage: wiz [NAME] COMMAND
+Usage: lights [NAME] COMMAND
 
 NAME is a room, group or light. Without it, the command applies to all lights.
 
@@ -30,17 +30,17 @@ Commands:
   QUICK ACTION         run one of your quick actions, by name
 
 Quick actions:
-  wiz actions          list them
-  wiz capture          save what the lights are doing now, choosing which ones
-  wiz capture NAME     the same for all lights, without a window
-  wiz delete NAME      delete one
+  lights actions          list them
+  lights capture          save what the lights are doing now, choosing which ones
+  lights capture NAME     the same for all lights, without a window
+  lights delete NAME      delete one
 
 Setup:
-  wiz sync             look up lights, name them and organize groups
-  wiz rename OLD NEW   rename a room, group or light
-  wiz menu install     add the menu to the desktop right-click menu (or: uninstall)
-  wiz tray             show the tray icon
-  wiz startup on       show the tray icon when Windows starts (or: off)
+  lights sync             look up lights, name them and organize groups
+  lights rename OLD NEW   rename a room, group or light
+  lights menu install     add the menu to the desktop right-click menu (or: uninstall)
+  lights tray             show the tray icon
+  lights startup on       show the tray icon when Windows starts (or: off)
 """
 
 OK, FAILED, USAGE_ERROR, CANCELLED = 0, 1, 2, 3
@@ -98,7 +98,7 @@ class App:
         return self._control(Controller(config, self.transport, self.store), args)
 
     def sync(self) -> Config | None:
-        from wiz_controller.sync_window import sync  # tkinter is slow to import
+        from philips_controller.sync_window import sync  # tkinter is slow to import
 
         is_first = not self.store.path.exists()
         config = sync(self.store, self.transport)
@@ -109,11 +109,11 @@ class App:
 
     def _offer_extras(self, config: Config) -> None:
         if not context_menu.is_installed() and windows.ask(
-            "Your lights are ready.\n\nAdd WiZ Controller to the desktop right-click menu?"
+            "Your lights are ready.\n\nAdd Philips Controller to the desktop right-click menu?"
         ):
             context_menu.install(config)
         if not startup.is_enabled() and windows.ask(
-            "Open WiZ Controller in the tray every time Windows starts?"
+            "Open Philips Controller in the tray every time Windows starts?"
         ):
             startup.enable()
             windows.launch(("tray",))
@@ -127,7 +127,7 @@ class App:
 
     def _rename(self, config: Config, names: Sequence[str]) -> int:
         if len(names) != 2:
-            raise UsageError('Use: wiz rename "OLD NAME" "NEW NAME"')
+            raise UsageError('Use: lights rename "OLD NAME" "NEW NAME"')
         session = SyncSession(config)
         item = session.find(names[0])
         if item is None:
@@ -139,7 +139,7 @@ class App:
 
     def _menu(self, config: Config, args: Sequence[str]) -> int:
         if list(args) != ["install"]:
-            raise UsageError("Use: wiz menu install, or wiz menu uninstall")
+            raise UsageError("Use: lights menu install, or lights menu uninstall")
         context_menu.install(config)
         self._print("Added. Right-click the desktop to see it.")
         return OK
@@ -150,16 +150,16 @@ class App:
         elif list(args) == ["off"]:
             startup.disable()
         elif args:
-            raise UsageError("Use: wiz startup on, or wiz startup off")
+            raise UsageError("Use: lights startup on, or lights startup off")
         self._print(f"Open on startup: {'on' if startup.is_enabled() else 'off'}")
         return OK
 
     def _tray(self) -> int:
         if not self._windowed:  # started from a console: do not tie it up
             windows.launch(("tray",))
-            self._print("WiZ Controller is in the tray, next to the clock.")
+            self._print("Philips Controller is in the tray, next to the clock.")
             return OK
-        from wiz_controller.tray import SingleInstance, Tray
+        from philips_controller.tray import SingleInstance, Tray
 
         instance = SingleInstance()
         if instance.acquired:
@@ -176,7 +176,7 @@ class App:
 
     def _capture(self, config: Config, args: Sequence[str]) -> int:
         if not args:
-            from wiz_controller.capture_window import CaptureWindow
+            from philips_controller.capture_window import CaptureWindow
 
             return OK if CaptureWindow(self.store, self.transport).show() else CANCELLED
         controller = Controller(config, self.transport, self.store)
@@ -286,17 +286,19 @@ def run_for_window(args: Sequence[str], store: ConfigStore, transport: Transport
     return None if code in (OK, CANCELLED) else "\n".join(lines)
 
 
-def _create_store() -> ConfigStore:
-    return ConfigStore(on_save=context_menu.refresh)
+def _open_store() -> ConfigStore:
+    store = ConfigStore(on_save=context_menu.refresh)
+    migration.migrate(store)
+    return store
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(errors="replace")  # names may not fit the console's encoding
     try:
-        return App(_create_store(), Transport()).run(sys.argv[1:] if argv is None else argv)
+        return App(_open_store(), Transport()).run(sys.argv[1:] if argv is None else argv)
     except UsageError as error:
-        print(f"{error}\nRun 'wiz help' to see the commands.", file=sys.stderr)
+        print(f"{error}\nRun 'lights help' to see the commands.", file=sys.stderr)
         return USAGE_ERROR
     except EXPECTED_ERRORS as error:
         print(error, file=sys.stderr)
@@ -305,7 +307,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 def main_windowed() -> int:
     """There is no console here, so problems show in a message box."""
-    problem = run_for_window(sys.argv[1:], _create_store(), Transport())
+    problem = run_for_window(sys.argv[1:], _open_store(), Transport())
     if problem is not None:
         windows.show_warning(problem or "Something went wrong.")
         return FAILED

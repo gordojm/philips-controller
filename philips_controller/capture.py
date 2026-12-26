@@ -4,11 +4,11 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from typing import Any
 
-from wiz_controller.commands import RESERVED, Scene, parse_command
-from wiz_controller.config import Config, Light, QuickAction, Step
-from wiz_controller.controller import Controller
-from wiz_controller.pilot import Pilot, describe, to_params
-from wiz_controller.text import normalize
+from philips_controller.commands import RESERVED, Scene, parse_command
+from philips_controller.config import Config, Light, QuickAction, Step
+from philips_controller.controller import Controller
+from philips_controller.pilot import Pilot, describe, to_params
+from philips_controller.text import normalize
 
 
 class CaptureError(Exception):

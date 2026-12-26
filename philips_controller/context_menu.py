@@ -4,19 +4,19 @@ from __future__ import annotations
 import winreg
 from collections.abc import Iterable
 
-from wiz_controller.config import Config
-from wiz_controller.menu import Entry, MenuItem, Separator, Submenu, build_menu
-from wiz_controller.windows import APP_NAME, command_line, icon_path
+from philips_controller.config import Config
+from philips_controller.menu import Entry, MenuItem, Separator, Submenu, build_menu
+from philips_controller.windows import APP_NAME, command_line, icon_path
 
 ROOT = winreg.HKEY_CURRENT_USER
 PARENT = r"Software\Classes\DesktopBackground\Shell"
-KEY_NAME = "WizController"
+KEY_NAME = "PhilipsController"
 SEPARATOR_BEFORE = 0x20  # ECF_SEPARATORBEFORE
 
 
-def is_installed(parent: str = PARENT) -> bool:
+def is_installed(parent: str = PARENT, name: str = KEY_NAME) -> bool:
     try:
-        winreg.CloseKey(winreg.OpenKey(ROOT, rf"{parent}\{KEY_NAME}"))
+        winreg.CloseKey(winreg.OpenKey(ROOT, rf"{parent}\{name}"))
     except FileNotFoundError:
         return False
     return True
@@ -30,8 +30,8 @@ def install(config: Config | None, parent: str = PARENT) -> None:
     _write_items(key, build_menu(config))
 
 
-def uninstall(parent: str = PARENT) -> None:
-    _delete_tree(rf"{parent}\{KEY_NAME}")
+def uninstall(parent: str = PARENT, name: str = KEY_NAME) -> None:
+    _delete_tree(rf"{parent}\{name}")
 
 
 def refresh(config: Config) -> None:

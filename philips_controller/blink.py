@@ -7,9 +7,9 @@ import time
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 
-from wiz_controller.config import Light
-from wiz_controller.pilot import Pilot, to_params
-from wiz_controller.protocol import Params, Transport, open_sender
+from philips_controller.config import Light
+from philips_controller.pilot import Pilot, to_params
+from philips_controller.protocol import Params, Transport, open_sender
 
 log = logging.getLogger(__name__)
 

@@ -1,10 +1,10 @@
 import unittest
 
-from wiz_controller.commands import (
+from philips_controller.commands import (
     Brightness, BrightnessStep, Power, Scene, Temperature, Toggle, is_reserved, parse_command,
 )
-from wiz_controller.config import Light
-from wiz_controller.pilot import describe, to_params
+from philips_controller.config import Light
+from philips_controller.pilot import describe, to_params
 
 LIGHT = Light("aa", "", "Lamp", "r1")
 

@@ -1,8 +1,8 @@
 import unittest
 
 from tests.fakes import FakeTransport, start_bulbs
-from wiz_controller.config import QuickAction, Step
-from wiz_controller.sync import DEFAULT_ROOM_ID, FoundLight, SyncError, SyncSession, look_up
+from philips_controller.config import QuickAction, Step
+from philips_controller.sync import DEFAULT_ROOM_ID, FoundLight, SyncError, SyncSession, look_up
 
 
 def found(number, room=None, group=None, favorites=(), **model):

@@ -1,11 +1,11 @@
 import unittest
 
 from tests.fakes import FakeTransport, make_config, start_bulbs
-from wiz_controller.capture import (
+from philips_controller.capture import (
     CaptureError, build_steps, capture, check_name, save_action, summarize,
 )
-from wiz_controller.config import QuickAction, Step
-from wiz_controller.controller import Controller
+from philips_controller.config import QuickAction, Step
+from philips_controller.controller import Controller
 
 DIM = {"state": True, "temp": 2700, "dimming": 20}
 OFF = {"state": False}

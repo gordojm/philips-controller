@@ -1,7 +1,7 @@
 """Scene ids built into the WiZ firmware."""
 from __future__ import annotations
 
-from wiz_controller.text import normalize
+from philips_controller.text import normalize
 
 SCENES = {
     1: "Ocean", 2: "Romance", 3: "Sunset", 4: "Party", 5: "Fireplace", 6: "Cozy",

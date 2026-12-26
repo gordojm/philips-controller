@@ -5,11 +5,11 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from wiz_controller.commands import Command
-from wiz_controller.config import Config, ConfigStore, Light, QuickAction
-from wiz_controller.pilot import Pilot
-from wiz_controller.protocol import Params, Reply, Transport
-from wiz_controller.text import normalize
+from philips_controller.commands import Command
+from philips_controller.config import Config, ConfigStore, Light, QuickAction
+from philips_controller.pilot import Pilot
+from philips_controller.protocol import Params, Reply, Transport
+from philips_controller.text import normalize
 
 
 @dataclass(frozen=True)

@@ -6,8 +6,8 @@ import socket
 import threading
 import time
 
-from wiz_controller.config import Config, Group, Light, Room
-from wiz_controller.protocol import Transport
+from philips_controller.config import Config, Group, Light, Room
+from philips_controller.protocol import Transport
 
 
 class FakeBulb:

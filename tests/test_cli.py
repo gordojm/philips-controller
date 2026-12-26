@@ -4,8 +4,8 @@ from pathlib import Path
 from unittest import mock
 
 from tests.fakes import FakeTransport, make_config, start_bulbs
-from wiz_controller.cli import CANCELLED, FAILED, OK, App, UsageError, run_for_window
-from wiz_controller.config import ConfigStore, QuickAction, Step
+from philips_controller.cli import CANCELLED, FAILED, OK, App, UsageError, run_for_window
+from philips_controller.config import ConfigStore, QuickAction, Step
 
 
 class CliTest(unittest.TestCase):
@@ -79,10 +79,10 @@ class CliTest(unittest.TestCase):
         for answers, installed, enabled in (((True, False), 1, 0), ((False, True), 0, 1)):
             with (
                 self.subTest(answers),
-                mock.patch("wiz_controller.cli.context_menu") as menu,
-                mock.patch("wiz_controller.cli.startup") as startup,
-                mock.patch("wiz_controller.cli.windows") as windows,
-                mock.patch("wiz_controller.sync_window.sync", return_value=make_config()),
+                mock.patch("philips_controller.cli.context_menu") as menu,
+                mock.patch("philips_controller.cli.startup") as startup,
+                mock.patch("philips_controller.cli.windows") as windows,
+                mock.patch("philips_controller.sync_window.sync", return_value=make_config()),
             ):
                 menu.is_installed.return_value = startup.is_enabled.return_value = False
                 windows.ask.side_effect = answers

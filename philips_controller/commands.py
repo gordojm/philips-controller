@@ -9,10 +9,10 @@ import re
 from dataclasses import dataclass
 from typing import Any, ClassVar, Protocol
 
-from wiz_controller.config import Light
-from wiz_controller.pilot import Pilot
-from wiz_controller.scenes import scene_id
-from wiz_controller.text import normalize
+from philips_controller.config import Light
+from philips_controller.pilot import Pilot
+from philips_controller.scenes import scene_id
+from philips_controller.text import normalize
 
 STEP = 10
 

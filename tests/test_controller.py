@@ -3,11 +3,11 @@ import unittest
 from pathlib import Path
 
 from tests.fakes import FakeTransport, make_config, start_bulbs
-from wiz_controller.commands import parse_command
-from wiz_controller.config import (
+from philips_controller.commands import parse_command
+from philips_controller.config import (
     Config, ConfigError, ConfigMissing, ConfigStore, QuickAction, Step,
 )
-from wiz_controller.controller import Controller
+from philips_controller.controller import Controller
 
 
 class ConfigStoreTest(unittest.TestCase):

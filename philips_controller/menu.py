@@ -8,7 +8,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from wiz_controller.config import Config, Room
+from philips_controller.config import Config, Room
 
 BRIGHTNESS_LEVELS = (100, 75, 50, 25, 10)
 # Windows stops showing entries past a certain number, so long lists get their own submenu.
@@ -19,7 +19,7 @@ MAX_TARGETS = 5
 @dataclass(frozen=True)
 class Entry:
     label: str
-    args: tuple[str, ...]  # what follows `wiz` on the command line
+    args: tuple[str, ...]  # what follows `lights` on the command line
 
 
 @dataclass(frozen=True)

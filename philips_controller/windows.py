@@ -7,14 +7,14 @@ import sys
 from importlib.resources import files
 from pathlib import Path
 
-APP_NAME = "WiZ Controller"
+APP_NAME = "Philips Controller"
 
 _MB_YESNO, _MB_ICONQUESTION, _MB_ICONWARNING = 0x04, 0x20, 0x30
 _MB_SETFOREGROUND, _IDYES = 0x10000, 6
 
 
 def icon_path() -> Path:
-    return Path(str(files("wiz_controller") / "assets" / "icon.ico"))
+    return Path(str(files("philips_controller") / "assets" / "icon.ico"))
 
 
 def windowed_python() -> Path:
@@ -31,7 +31,7 @@ def windowed_command(args: tuple[str, ...]) -> list[str]:
     unsigned launchers that installers generate for each package. -I keeps Python from
     importing modules that happen to be in the current folder, such as the desktop.
     """
-    return [str(windowed_python()), "-I", "-m", "wiz_controller.windowed", *args]
+    return [str(windowed_python()), "-I", "-m", "philips_controller.windowed", *args]
 
 
 def command_line(args: tuple[str, ...]) -> str:

@@ -7,14 +7,14 @@ from unittest import mock
 import pystray
 
 from tests.fakes import make_config
-from wiz_controller import context_menu, startup, tray, windows
-from wiz_controller.commands import parse_command
-from wiz_controller.config import Config, Group, Light, QuickAction, Room, Step
-from wiz_controller.controller import Controller
-from wiz_controller.menu import Entry, Separator, Submenu, build_menu
+from philips_controller import context_menu, startup, tray, windows
+from philips_controller.commands import parse_command
+from philips_controller.config import Config, Group, Light, QuickAction, Room, Step
+from philips_controller.controller import Controller
+from philips_controller.menu import Entry, Separator, Submenu, build_menu
 
 EXECUTABLE = Path(r"C:\Some folder\pythonw.exe")
-COMMAND = f'"{EXECUTABLE}" -I -m wiz_controller.windowed'
+COMMAND = f'"{EXECUTABLE}" -I -m philips_controller.windowed'
 
 
 def with_actions(config, count):
@@ -81,7 +81,7 @@ class BuildMenuTest(unittest.TestCase):
 
 class RegistryTestCase(unittest.TestCase):
     def setUp(self):
-        self.root = rf"Software\WizControllerTests-{uuid.uuid4().hex}"
+        self.root = rf"Software\PhilipsControllerTests-{uuid.uuid4().hex}"
         winreg.CloseKey(winreg.CreateKey(winreg.HKEY_CURRENT_USER, self.root))
         self.addCleanup(context_menu._delete_tree, self.root)
         patch = mock.patch.object(windows, "windowed_python", return_value=EXECUTABLE)
@@ -104,7 +104,7 @@ class ContextMenuTest(RegistryTestCase):
         context_menu.install(with_actions(make_config(), 5), self.root)
         context_menu.install(with_actions(make_config(), 1), self.root)
         self.assertTrue(context_menu.is_installed(self.root))
-        shell = r"WizController\shell"
+        shell = r"PhilipsController\shell"
         names = [self.read(rf"{shell}\{key}", "MUIVerb") for key in self.children(shell)]
         self.assertEqual(names, labels(build_menu(with_actions(make_config(), 1))))
         context_menu.uninstall(self.root)
@@ -114,7 +114,7 @@ class ContextMenuTest(RegistryTestCase):
         config = make_config()
         config.quick_actions = [QuickAction('50% "Rock & Roll"', [Step("all", {"state": True})])]
         context_menu.install(config, self.root)
-        item = r"WizController\shell\00"
+        item = r"PhilipsController\shell\00"
         self.assertEqual(self.read(item, "MUIVerb"), '50% "Rock && Roll"')
         self.assertEqual(
             self.read(rf"{item}\command", ""),

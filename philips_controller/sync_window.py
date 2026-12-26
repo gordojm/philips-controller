@@ -8,12 +8,12 @@ import threading
 import tkinter as tk
 from tkinter import messagebox, simpledialog, ttk
 
-from wiz_controller.blink import Blinker
-from wiz_controller.config import Config, ConfigMissing, ConfigStore, Group, Light, Room
-from wiz_controller.protocol import Transport
-from wiz_controller.sync import FoundLight, SyncError, SyncSession, look_up
+from philips_controller.blink import Blinker
+from philips_controller.config import Config, ConfigMissing, ConfigStore, Group, Light, Room
+from philips_controller.protocol import Transport
+from philips_controller.sync import FoundLight, SyncError, SyncSession, look_up
 
-TITLE = "WiZ Controller - Sync lights"
+TITLE = "Philips Controller - Sync lights"
 POLL_MS = 100
 NOTHING_FOUND = (
     "No lights answered.\n\n"
