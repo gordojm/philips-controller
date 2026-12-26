@@ -66,6 +66,14 @@ class ImportTest(unittest.TestCase):
             self.assertTrue(all(method.startswith("get") for method, _ in bulb.received))
 
 
+    def test_a_bulb_missed_by_one_lookup_is_found_by_the_other(self):
+        bulbs = start_bulbs(self, 2)
+        transport = FakeTransport(bulbs)
+        transport.discover = lambda *_args: {bulbs[0].ip: bulbs[0].system}
+        transport.scan = lambda *_args: {bulbs[1].ip: bulbs[1].system}
+        self.assertEqual({light.mac for light in look_up(transport)}, {b.mac for b in bulbs})
+
+
 class NamingTest(unittest.TestCase):
     def setUp(self):
         self.session = session_with(two_groups())

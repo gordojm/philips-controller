@@ -91,7 +91,7 @@ class Transport:
             _close(sockets)
 
     def scan(self, seconds: float = 3.0) -> dict[str, Params]:
-        """Ask every address of each adapter's /24 directly, for networks that block broadcast."""
+        """Ask every address of each adapter's /24 directly."""
         message = encode("getSystemConfig")
         addresses = [ip for ip in local_addresses() if ip != "0.0.0.0"]
         sockets = _open_sockets(addresses)

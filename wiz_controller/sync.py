@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import copy
 from collections.abc import Iterable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -47,9 +48,15 @@ class FoundLight:
         return f"{self.room_id}:{group}" if group else None
 
 
-def look_up(transport: Transport, scan: bool = False) -> list[FoundLight]:
-    """Find every bulb on the network and read what is needed to set it up."""
-    systems = transport.scan() if scan else transport.discover()
+def look_up(transport: Transport) -> list[FoundLight]:
+    """Find every bulb on the network and read what is needed to set it up.
+
+    Broadcasts get lost now and then, and some networks block them, so every address is
+    also asked directly at the same time.
+    """
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        lookups = [pool.submit(transport.discover, 3.0), pool.submit(transport.scan, 3.0)]
+        systems = {ip: system for lookup in lookups for ip, system in lookup.result().items()}
     models = transport.request_many({ip: ("getModelConfig", {}) for ip in systems})
     favorites = transport.request_many({ip: ("getFavs", {}) for ip in systems})
 

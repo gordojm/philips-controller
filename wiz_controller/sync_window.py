@@ -130,27 +130,27 @@ class SyncWindow:
 
     # -- lookup -----------------------------------------------------------------
 
-    def _search(self, scan: bool = False) -> None:
+    def _search(self) -> None:
         if self._searching:
             return
         self._searching = True
-        self._message.set("Checking every address..." if scan else "Looking for lights...")
+        self._message.set("Looking for lights...")
         self._update_buttons()
 
         def work() -> None:
             try:
-                self._results.put(look_up(self._transport, scan))
+                self._results.put(look_up(self._transport))
             except Exception as error:  # shown to the user by _poll
                 self._results.put(error)
 
         threading.Thread(target=work, daemon=True).start()
-        self._root.after(POLL_MS, self._poll, scan)
+        self._root.after(POLL_MS, self._poll)
 
-    def _poll(self, was_scan: bool) -> None:
+    def _poll(self) -> None:
         try:
             result = self._results.get_nowait()
         except queue.Empty:
-            self._root.after(POLL_MS, self._poll, was_scan)
+            self._root.after(POLL_MS, self._poll)
             return
         self._searching = False
         if isinstance(result, Exception):
@@ -161,17 +161,7 @@ class SyncWindow:
             self._message.set(self._summary(len(result)))
         self._refresh()
         if result == []:
-            self._explain_nothing_found(was_scan)
-
-    def _explain_nothing_found(self, was_scan: bool) -> None:
-        if was_scan:
             messagebox.showwarning(TITLE, NOTHING_FOUND, parent=self._root)
-        elif messagebox.askyesno(
-            TITLE,
-            NOTHING_FOUND + "\nTry asking every address on the network directly?",
-            parent=self._root,
-        ):
-            self._search(scan=True)
 
     def _summary(self, found: int) -> str:
         offline = len(self._session.config.lights) - found
