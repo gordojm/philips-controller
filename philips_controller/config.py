@@ -9,10 +9,16 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
-VERSION = 1
+from philips_controller.config_upgrade import upgrade_from_1
+
+VERSION = 2
 
 TargetKind = Literal["all", "room", "group", "light"]
 Grouping = Literal["bulbs", "manual"]
+# "placeholder" is a name like "Light 1", "device" one stored in the lights or bridge.
+NameOrigin = Literal["placeholder", "device", "user"]
+# Settings of one light, in its own system's format.
+Settings = dict[str, Any]
 
 
 class ConfigError(Exception):
@@ -27,37 +33,76 @@ class ConfigMissing(ConfigError):
 class Room:
     id: str
     name: str
-    named: bool = False  # False while it still has a placeholder name
+    name_from: NameOrigin = "placeholder"
+    merged_ids: list[str] = field(default_factory=list)  # rooms the user merged into this one
 
 
 @dataclass
 class Group:
     id: str
     name: str
-    named: bool = False
+    name_from: NameOrigin = "placeholder"
 
 
 @dataclass
 class Light:
-    mac: str
-    ip: str
+    id: str  # the MAC address for WiZ, the bridge's light id for Hue
+    system: str
     name: str
     room_id: str
+    address: str = ""  # WiZ only
+    bridge_id: str | None = None  # Hue only
     group_id: str | None = None  # a single field, so a light can never be in two groups
-    named: bool = False
-    stored_group_id: str | None = None  # what the bulb itself reports
-    min_dimming: int = 10
-    min_temp: int = 2200
-    max_temp: int = 6500
+    name_from: NameOrigin = "placeholder"
+    stored_room_id: str = ""  # what the light or bridge itself reports
+    stored_group_id: str | None = None
+    min_brightness: int = 10
+    min_temp: int | None = None  # None if the light has no color temperature
+    max_temp: int | None = None
+    dimmable: bool = True
+
+
+@dataclass
+class BridgeRoom:
+    """A Hue room, which the bridge can control with a single command."""
+
+    grouped_light_id: str
+    light_ids: list[str]
+
+
+@dataclass
+class Bridge:
+    """A Hue Bridge. Its access key is kept apart, in credentials.py."""
+
+    id: str
+    name: str
+    address: str
+    rooms: list[BridgeRoom] = field(default_factory=list)
+
+
+@dataclass
+class Scene:
+    """A scene stored in a Hue Bridge."""
+
+    id: str
+    name: str
+    place: str  # name of its room or zone in the Hue app
+    bridge_id: str
+    light_ids: list[str]
 
 
 @dataclass
 class Step:
-    """Part of a quick action: the `setPilot` params to send to one target."""
+    """Part of a quick action: what to do with the lights of one target.
+
+    `settings` has an entry per light system. Lights of a system without one are left alone.
+    `scene` is used instead for a scene by name, which each system looks up on its own.
+    """
 
     target: TargetKind
-    params: dict[str, Any]
     target_id: str | None = None
+    settings: dict[str, Settings] = field(default_factory=dict)
+    scene: str | None = None
 
 
 @dataclass
@@ -72,15 +117,20 @@ class Config:
     groups: list[Group] = field(default_factory=list)
     lights: list[Light] = field(default_factory=list)
     quick_actions: list[QuickAction] = field(default_factory=list)
+    bridges: list[Bridge] = field(default_factory=list)
+    scenes: list[Scene] = field(default_factory=list)
     grouping: Grouping = "bulbs"
 
-    def light(self, mac: str) -> Light | None:
-        return next((light for light in self.lights if light.mac == mac), None)
+    def light(self, light_id: str) -> Light | None:
+        return next((light for light in self.lights if light.id == light_id), None)
+
+    def bridge(self, bridge_id: str) -> Bridge | None:
+        return next((bridge for bridge in self.bridges if bridge.id == bridge_id), None)
 
     def lights_in(self, target: TargetKind, target_id: str | None = None) -> list[Light]:
         if target == "all":
             return list(self.lights)
-        attribute = {"room": "room_id", "group": "group_id", "light": "mac"}[target]
+        attribute = {"room": "room_id", "group": "group_id", "light": "id"}[target]
         return [light for light in self.lights if getattr(light, attribute) == target_id]
 
     def groups_in_room(self, room_id: str) -> list[Group]:
@@ -93,7 +143,7 @@ class Config:
 
 def default_path() -> Path:
     base = os.environ.get("APPDATA") or Path.home() / ".config"
-    return Path(base) / "wiz-controller" / "config.json"
+    return Path(base) / "philips-controller" / "config.json"
 
 
 class ConfigStore:
@@ -107,7 +157,7 @@ class ConfigStore:
         try:
             raw = json.loads(self.path.read_text(encoding="utf-8"))
         except FileNotFoundError:
-            raise ConfigMissing("No lights set up yet. Run: wiz sync") from None
+            raise ConfigMissing("No lights set up yet. Run: lights sync") from None
         except (OSError, ValueError) as error:
             raise ConfigError(f"Cannot read {self.path}: {error}") from error
         try:
@@ -133,15 +183,17 @@ class ConfigStore:
             Path(temporary).unlink(missing_ok=True)
             raise
 
-    def update_addresses(self, ip_by_mac: dict[str, str]) -> None:
+    def update_addresses(self, address_by_id: dict[str, str]) -> None:
         """Save changed IPs on top of the current file, keeping any other change made to it."""
         config = self.load()
-        for light in config.lights:
-            light.ip = ip_by_mac.get(light.mac, light.ip)
+        for item in (*config.lights, *config.bridges):
+            item.address = address_by_id.get(item.id, item.address)
         self._write(config)
 
 
 def _from_dict(raw: dict[str, Any]) -> Config:
+    if raw["version"] == 1:
+        raw = upgrade_from_1(raw)
     if raw["version"] != VERSION:
         raise ConfigError(f"Config version {raw['version']} is not supported")
     return Config(
@@ -152,5 +204,10 @@ def _from_dict(raw: dict[str, Any]) -> Config:
             QuickAction(action["name"], [Step(**step) for step in action["steps"]])
             for action in raw["quick_actions"]
         ],
+        bridges=[
+            Bridge(**{**bridge, "rooms": [BridgeRoom(**room) for room in bridge["rooms"]]})
+            for bridge in raw["bridges"]
+        ],
+        scenes=[Scene(**scene) for scene in raw["scenes"]],
         grouping=raw["grouping"],
     )

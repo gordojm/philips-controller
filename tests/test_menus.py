@@ -7,27 +7,27 @@ from unittest import mock
 import pystray
 
 from tests.fakes import make_config
-from wiz_controller import context_menu, startup, tray, windows
-from wiz_controller.commands import parse_command
-from wiz_controller.config import Config, Group, Light, QuickAction, Room, Step
-from wiz_controller.controller import Controller
-from wiz_controller.menu import Entry, Separator, Submenu, build_menu
+from philips_controller import context_menu, startup, tray, windows
+from philips_controller.commands import parse_command
+from philips_controller.config import Config, Group, Light, QuickAction, Room, Scene, Step
+from philips_controller.controller import Controller
+from philips_controller.menu import Entry, Separator, Submenu, build_menu
 
 EXECUTABLE = Path(r"C:\Some folder\pythonw.exe")
-COMMAND = f'"{EXECUTABLE}" -I -m wiz_controller.windowed'
+COMMAND = f'"{EXECUTABLE}" -I -m philips_controller.windowed'
 
 
 def with_actions(config, count):
-    step = Step("all", {"state": True, "sceneId": 15})
+    step = Step("all", scene="Focus")
     config.quick_actions = [QuickAction(f"Action {n}", [step]) for n in range(count)]
     return config
 
 
 def two_rooms():
     config = make_config()
-    config.rooms.append(Room("r2", "Attic", True))
-    config.groups.append(Group("g2", "Beams", True))
-    config.lights.append(Light("bb", "127.0.0.9", "Beam", "r2", "g2", True))
+    config.rooms.append(Room("r2", "Attic", "user"))
+    config.groups.append(Group("g2", "Beams", "user"))
+    config.lights.append(Light("bb", "wiz", "Beam", "r2", group_id="g2"))
     return config
 
 
@@ -47,14 +47,45 @@ class BuildMenuTest(unittest.TestCase):
     def test_one_room(self):
         self.assertEqual(labels(build_menu(with_actions(make_config(), 2))), [
             "Action 0", "Action 1", "Studio on", "Studio off", "Shelves", "Lamp 2", "Brightness",
-            "Capture new quick action...", "Sync lights...",
+            "Capture new quick action...", "Manage quick actions...", "Sync lights...",
         ])
+        self.assertNotIn("Manage quick actions...", labels(build_menu(make_config())))
 
     def test_several_rooms(self):
         items = build_menu(two_rooms())
         self.assertEqual(labels(items)[:4], ["All on", "All off", "Studio", "Attic"])
         attic = next(item for item in items if getattr(item, "label", "") == "Attic")
-        self.assertEqual(labels(attic.items), ["On", "Off", "Beams"])
+        self.assertEqual(labels(attic.items), ["On", "Off", "Brightness", "Beams"])
+
+    def test_hue_scenes_by_room(self):
+        config = make_config()
+        config.scenes = [
+            Scene(f"s{n}", name, place, "b", ["h"])
+            for n, (name, place) in enumerate(
+                [("Relax", "Hall"), ("Read", "Hall"), ("Relax", "Attic")]
+            )
+        ]
+        menu = next(i for i in build_menu(config) if getattr(i, "label", "") == "Hue scenes")
+        self.assertEqual(
+            {room.label: [(e.label, e.args) for e in room.items] for room in menu.items},
+            {"Attic": [("Relax", ("scene", "s2"))],
+             "Hall": [("Read", ("scene", "s1")), ("Relax", ("scene", "s0"))]},
+        )
+
+    def test_no_submenu_is_too_long_for_windows(self):
+        config = with_actions(make_config(), 40)
+        config.scenes = [Scene(f"s{n}", f"Scene {n}", "Hall", "b", ["h"]) for n in range(50)]
+        menu = build_menu(config)
+
+        def check(items):
+            self.assertLessEqual(len(items), 15)
+            for item in items:
+                if isinstance(item, Submenu):
+                    check(item.items)
+
+        check(menu)
+        self.assertEqual(sum(e.args[0] == "scene" for e in entries(menu)), 50)
+        self.assertEqual(sum(e.args[0] == "run" for e in entries(menu)), 40)
 
     def test_nothing_set_up(self):
         for config in (None, Config()):
@@ -68,20 +99,20 @@ class BuildMenuTest(unittest.TestCase):
 
     def test_every_entry_is_a_valid_command(self):
         for config in (with_actions(make_config(), 2), two_rooms()):
-            controller = Controller(config, None)
+            controller = Controller(config, {})
             for entry in entries(build_menu(config)):
                 with self.subTest(entry.args):
                     name, *rest = entry.args
                     if name == "run":
                         self.assertIsNotNone(controller.find_action(*rest))
-                    elif name not in ("sync", "capture"):
+                    elif name not in ("sync", "capture", "manage"):
                         self.assertTrue(controller.find_target(name))
                         self.assertIsNotNone(parse_command(*rest))
 
 
 class RegistryTestCase(unittest.TestCase):
     def setUp(self):
-        self.root = rf"Software\WizControllerTests-{uuid.uuid4().hex}"
+        self.root = rf"Software\PhilipsControllerTests-{uuid.uuid4().hex}"
         winreg.CloseKey(winreg.CreateKey(winreg.HKEY_CURRENT_USER, self.root))
         self.addCleanup(context_menu._delete_tree, self.root)
         patch = mock.patch.object(windows, "windowed_python", return_value=EXECUTABLE)
@@ -104,7 +135,7 @@ class ContextMenuTest(RegistryTestCase):
         context_menu.install(with_actions(make_config(), 5), self.root)
         context_menu.install(with_actions(make_config(), 1), self.root)
         self.assertTrue(context_menu.is_installed(self.root))
-        shell = r"WizController\shell"
+        shell = r"PhilipsController\shell"
         names = [self.read(rf"{shell}\{key}", "MUIVerb") for key in self.children(shell)]
         self.assertEqual(names, labels(build_menu(with_actions(make_config(), 1))))
         context_menu.uninstall(self.root)
@@ -112,9 +143,9 @@ class ContextMenuTest(RegistryTestCase):
 
     def test_special_characters(self):
         config = make_config()
-        config.quick_actions = [QuickAction('50% "Rock & Roll"', [Step("all", {"state": True})])]
+        config.quick_actions = [QuickAction('50% "Rock & Roll"', [Step("all", scene="Focus")])]
         context_menu.install(config, self.root)
-        item = r"WizController\shell\00"
+        item = r"PhilipsController\shell\00"
         self.assertEqual(self.read(item, "MUIVerb"), '50% "Rock && Roll"')
         self.assertEqual(
             self.read(rf"{item}\command", ""),

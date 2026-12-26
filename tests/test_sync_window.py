@@ -4,16 +4,16 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from tests.fakes import FakeTransport, start_bulbs, wait_until
-from wiz_controller import blink
-from wiz_controller.config import ConfigStore
-from wiz_controller.sync import SyncSession
-from wiz_controller.sync_window import SyncWindow
+from tests.fakes import start_bulbs, wait_until, wiz_network
+from philips_controller.config import ConfigStore
+from philips_controller.sync import SyncSession
+from philips_controller.sync_window import SyncWindow
+from philips_controller.systems.wiz import fader
 
 
 class SelectionTest(unittest.TestCase):
     def setUp(self):
-        patch = mock.patch.object(blink, "FRAME_SECONDS", 0.02)
+        patch = mock.patch.object(fader, "FRAME_SECONDS", 0.02)
         patch.start()
         self.addCleanup(patch.stop)
         folder = tempfile.TemporaryDirectory()
@@ -23,7 +23,7 @@ class SelectionTest(unittest.TestCase):
         self.session = SyncSession()
         store = ConfigStore(Path(folder.name) / "config.json")
         try:
-            self.window = SyncWindow(store, FakeTransport(self.bulbs), self.session)
+            self.window = SyncWindow(store, wiz_network(self.bulbs), self.session)
         except tkinter.TclError as error:
             self.skipTest(f"no display: {error}")
         self.clock = 1000

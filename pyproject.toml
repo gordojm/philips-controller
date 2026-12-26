@@ -3,7 +3,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "wiz-controller"
+name = "philips-controller"
 version = "0.1.0"
 description = "Control WiZ lights from the terminal, the desktop right-click menu and the Windows tray"
 readme = "README.md"
@@ -14,7 +14,12 @@ dependencies = [
 ]
 
 [project.scripts]
-wiz = "wiz_controller.cli:main"
+lights = "philips_controller.cli:main"
 
 [tool.hatch.build.targets.wheel]
-packages = ["wiz_controller"]
+packages = ["philips_controller"]
+
+[dependency-groups]
+dev = [
+    "trustme>=1.2.1",
+]

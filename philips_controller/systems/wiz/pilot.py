@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from wiz_controller.scenes import SCENES
+from philips_controller.systems.wiz.scenes import SCENES
 
 Pilot = dict[str, Any]
 COLOR_FIELDS = ("r", "g", "b", "c", "w")

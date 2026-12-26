@@ -1,9 +1,10 @@
 import unittest
 from unittest import mock
 
-from tests.fakes import FakeTransport, make_config, start_bulbs, wait_until
-from wiz_controller import blink
-from wiz_controller.blink import LEVEL_STEP, LOWEST_LEVEL, Blinker, ramp
+from tests.fakes import make_config, start_bulbs, wait_until, wiz_network
+from philips_controller.blink import Blinker
+from philips_controller.systems.wiz import fader
+from philips_controller.systems.wiz.fader import LEVEL_STEP, LOWEST_LEVEL, ramp
 
 STATES = {
     "on": {"state": True, "temp": 3000, "dimming": 60},
@@ -24,14 +25,15 @@ class RampTest(unittest.TestCase):
 
 class BlinkerTest(unittest.TestCase):
     def setUp(self):
-        patch = mock.patch.object(blink, "FRAME_SECONDS", 0.003)
+        patch = mock.patch.object(fader, "FRAME_SECONDS", 0.003)
         patch.start()
         self.addCleanup(patch.stop)
 
     def start(self, count=1, pilot=None):
         self.bulbs = start_bulbs(self, count, pilot=pilot)
-        self.lights = make_config(count).lights
-        self.blinker = Blinker(FakeTransport(self.bulbs))
+        config = make_config(count)
+        self.lights = config.lights
+        self.blinker = Blinker(lambda: wiz_network(self.bulbs).systems(config))
         self.addCleanup(self.blinker.close)
 
     def assert_smooth(self, bulb, own_level):

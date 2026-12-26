@@ -1,20 +1,20 @@
 import unittest
 
-from tests.fakes import FakeTransport, make_config, start_bulbs
-from wiz_controller.capture import (
+from tests.fakes import make_config, start_bulbs, wiz_network
+from philips_controller.capture import (
     CaptureError, build_steps, capture, check_name, save_action, summarize,
 )
-from wiz_controller.config import QuickAction, Step
-from wiz_controller.controller import Controller
+from philips_controller.config import QuickAction, Step
+from philips_controller.controller import Controller
 
 DIM = {"state": True, "temp": 2700, "dimming": 20}
 OFF = {"state": False}
 
 
 def targets(config, *states):
-    macs = [light.mac for light in config.lights]
-    chosen = {mac: state for mac, state in zip(macs, states) if state is not None}
-    return [(step.target, step.params) for step in build_steps(config, chosen)]
+    ids = [light.id for light in config.lights]
+    chosen = {light_id: state for light_id, state in zip(ids, states) if state is not None}
+    return [(step.target, step.settings["wiz"]) for step in build_steps(config, chosen)]
 
 
 class BuildStepsTest(unittest.TestCase):
@@ -38,14 +38,14 @@ class BuildStepsTest(unittest.TestCase):
 class CaptureTest(unittest.TestCase):
     def setUp(self):
         self.bulbs = start_bulbs(self, 3)
-        self.transport = FakeTransport(self.bulbs)
+        self.network = wiz_network(self.bulbs)
         self.config = make_config()
-        self.controller = Controller(self.config, self.transport)
+        self.controller = Controller(self.config, self.network.systems(self.config))
 
     def test_captured_action_brings_the_lights_back(self):
         self.bulbs[0].pilot.update(sceneId=15, dimming=33)
         self.bulbs[1].pilot.update(state=False)
-        action = capture(self.controller, "Movie", self.config.lights)
+        action, _note = capture(self.controller, "Movie", self.config.lights)
         for bulb in self.bulbs:
             bulb._set({"state": True, "temp": 6000, "dimming": 100})
         self.controller.run_action(action)
@@ -56,7 +56,7 @@ class CaptureTest(unittest.TestCase):
 
     def test_a_silent_light_is_named_and_nothing_is_captured(self):
         self.bulbs[1].close()
-        self.transport.bulbs = [self.bulbs[0], self.bulbs[2]]
+        self.network._transport.bulbs = [self.bulbs[0], self.bulbs[2]]
         with self.assertRaisesRegex(CaptureError, "Lamp 1"):
             capture(self.controller, "Movie", self.config.lights)
 
@@ -68,11 +68,15 @@ class CaptureTest(unittest.TestCase):
 
     def test_same_name_replaces_in_place(self):
         self.config.quick_actions = [QuickAction("Movie", []), QuickAction("Work", [])]
-        save_action(self.config, QuickAction("movie", [Step("all", OFF)]))
+        save_action(self.config, QuickAction("movie", [Step("all", settings={"wiz": OFF})]))
         self.assertEqual([a.name for a in self.config.quick_actions], ["movie", "Work"])
 
     def test_summary(self):
-        action = QuickAction("Movie", [Step("group", DIM, "g1"), Step("all", {"state": True})])
+        action = QuickAction("Movie", [
+            Step("group", "g1", {"wiz": DIM}), Step("all", settings={"wiz": {"state": True}}),
+            Step("all", scene="Focus"),
+        ])
         self.assertEqual(
-            summarize(self.config, action), ["Shelves: on 20% 2700K", "All lights: rhythm"]
+            summarize(self.config, action, self.controller.systems),
+            ["Shelves: on 20% 2700K", "All lights: rhythm", "All lights: scene Focus"],
         )

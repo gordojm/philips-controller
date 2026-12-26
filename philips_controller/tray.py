@@ -10,16 +10,16 @@ from concurrent.futures import ThreadPoolExecutor
 import pystray
 from PIL import Image
 
-from wiz_controller import startup
-from wiz_controller.config import Config, ConfigError, ConfigMissing, ConfigStore
-from wiz_controller.menu import CAPTURE, SYNC, Entry, MenuItem, Separator, Submenu, build_menu
-from wiz_controller.windows import APP_NAME, icon_path, launch
+from philips_controller import startup
+from philips_controller.config import Config, ConfigError, ConfigMissing, ConfigStore
+from philips_controller.menu import WINDOWS, Entry, MenuItem, Separator, Submenu, build_menu
+from philips_controller.windows import APP_NAME, icon_path, launch
 
 log = logging.getLogger(__name__)
 
 WATCH_SECONDS = 2
 ERROR_ALREADY_EXISTS = 183
-MUTEX_NAME = "Local\\WizControllerTray"
+MUTEX_NAME = "Local\\PhilipsControllerTray"
 NOT_SET_UP = 'Right-click this icon and choose "Sync lights..." to set up your lights.'
 
 # Runs a command line and returns the problem to show, if any.
@@ -49,7 +49,7 @@ class Tray:
         # Several workers, so a light that does not answer never holds up the next click.
         self._workers = ThreadPoolExecutor(max_workers=4, thread_name_prefix="command")
         self._icon = pystray.Icon(
-            "wiz-controller", Image.open(icon_path()), APP_NAME, pystray.Menu(self._items)
+            "philips-controller", _load_icon(), APP_NAME, pystray.Menu(self._items)
         )
 
     def run(self) -> None:
@@ -111,7 +111,7 @@ class Tray:
 
     def _action(self, entry: Entry) -> Callable[[pystray.Icon, pystray.MenuItem], None]:
         def on_click(_icon: pystray.Icon, _item: pystray.MenuItem) -> None:
-            if entry in (SYNC, CAPTURE):
+            if entry in WINDOWS:
                 launch(entry.args)  # windows run in their own process
             else:
                 self._workers.submit(self._execute, entry.args)
@@ -135,6 +135,11 @@ class Tray:
 
     def _notify(self, text: str) -> None:
         self._icon.notify(text[:250], APP_NAME)  # Windows cuts off longer ones
+
+
+def _load_icon() -> Image.Image:
+    with Image.open(icon_path()) as image:  # read it now, so the file is not kept locked
+        return image.copy()
 
 
 def _label(text: str) -> str:
