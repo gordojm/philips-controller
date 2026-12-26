@@ -6,9 +6,9 @@ from unittest import mock
 
 from tests.fake_bridge import BRIDGE_ID, KEY, FakeBridge, FakeCredentials
 from tests.fakes import mixed_network, start_bulbs
-from philips_controller.capture import capture
+from philips_controller.capture import capture, extend, summarize
 from philips_controller.commands import parse_command
-from philips_controller.config import Config
+from philips_controller.config import Config, QuickAction, Step
 from philips_controller.controller import Controller
 from philips_controller.credentials import BridgeAccess, WindowsCredentials
 from philips_controller.sync import SyncSession
@@ -359,3 +359,55 @@ class SceneAndCaptureTest(unittest.TestCase):
         self.bridge.resources["h1"]["dynamics"] = {"status": "dynamic_palette"}
         _action, note = capture(self.controller, "Mine", self.config.lights)
         self.assertIn("Hue lamp 1", note)
+
+
+class ExtendActionTest(MixedTest):
+    """Capturing with a name that is already in use, on a WiZ bulb and four Hue lamps."""
+
+    test_what_applies_to_which_lights = test_values_match = None
+    test_each_system_uses_its_own_scene = test_toggle_never_leaves_half_on = None
+    test_hue_failure_does_not_stop_wiz = None
+
+    def lights(self, *systems):
+        return [light for light in self.config.lights if light.system in systems]
+
+    def replay(self, action):
+        self.controller.run(parse_command("5"), self.config.lights)
+        self.controller.run_action(action)
+
+    def test_adds_hue_to_a_wiz_action(self):
+        self.bulb.pilot["dimming"] = 70
+        old, _ = capture(self.controller, "Mine", self.lights("wiz"))
+        self.bulb.pilot["dimming"] = 20
+        # With all lights chosen, as the window does by default, the WiZ part must not change.
+        for chosen in (("hue",), ("wiz", "hue")):
+            with self.subTest(chosen):
+                new, _ = capture(self.controller, "Mine", self.lights(*chosen))
+                part, complete = extend(self.controller, old, new)
+                self.assertEqual({s for step in part.steps for s in step.settings}, {"hue"})
+                self.replay(complete)
+                self.assertEqual(self.bulb.pilot["dimming"], 70)
+                self.assertEqual([self.bridge.state(f"h{n}")[1] for n in range(4)], [50] * 4)
+                self.assertEqual([step.target for step in complete.steps], ["all"])
+                self.bulb.pilot["dimming"] = 20
+
+    def test_summary_names_the_system_when_others_are_left_alone(self):
+        action, _ = capture(self.controller, "Mine", self.config.lights)
+        for step in action.steps:
+            step.settings.pop("hue")
+        summary = summarize(self.config, action, self.controller.systems)
+        self.assertEqual(summary, ["All lights: WiZ on 60% 3000K"])
+
+    def test_keeps_scenes(self):
+        old = QuickAction("Focus", [Step("all", scene="Focus")])
+        new, _ = capture(self.controller, "Focus", self.lights("hue"))
+        _part, complete = extend(self.controller, old, new)
+        self.replay(complete)
+        self.assertEqual(self.bulb.pilot["sceneId"], 15)
+        self.assertEqual(self.bridge.state("h0")[1], 50)
+        self.assertTrue(all(outcome.ok for outcome in self.controller.run_action(complete)))
+
+    def test_nothing_to_add(self):
+        old, _ = capture(self.controller, "Mine", self.config.lights)
+        new, _ = capture(self.controller, "Mine", self.lights("hue"))
+        self.assertIsNone(extend(self.controller, old, new))

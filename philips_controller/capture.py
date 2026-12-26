@@ -76,6 +76,29 @@ def build_steps(config: Config, settings: Mapping[str, Settings]) -> list[Step]:
     return steps
 
 
+def extend(
+    controller: Controller, existing: QuickAction, captured: QuickAction
+) -> tuple[QuickAction, QuickAction] | None:
+    """Add the captured lights that the existing action does not change yet, for example the
+    Hue half of an action made for WiZ. What it already does stays the same.
+
+    Returns the added part and the complete action, or None if there is nothing to add.
+    """
+    current, _ = controller.resolve(existing)
+    added = {
+        light_id: settings for light_id, settings in controller.resolve(captured)[0].items()
+        if light_id not in current
+    }
+    if not added:
+        return None
+    part = build_steps(controller.config, added)
+    if any(step.scene is not None for step in existing.steps):
+        steps = [*part, *existing.steps]  # later steps win, and scenes stay as scenes
+    else:
+        steps = build_steps(controller.config, {**current, **added})
+    return QuickAction(existing.name, part), QuickAction(existing.name, steps)
+
+
 def save_action(config: Config, action: QuickAction) -> None:
     """Add the action to the config, replacing one with the same name in place."""
     for index, existing in enumerate(config.quick_actions):
@@ -94,7 +117,8 @@ def summarize(
         if step.scene is not None:
             return f"scene {step.scene}"
         texts = {name: systems[name].describe(s) for name, s in step.settings.items()}
-        if len(set(texts.values())) == 1:
+        present = {light.system for light in config.lights_in(step.target, step.target_id)}
+        if len(set(texts.values())) == 1 and present <= texts.keys():
             return next(iter(texts.values()))
         return ", ".join(f"{SYSTEM_LABELS[name]} {text}" for name, text in texts.items())
 

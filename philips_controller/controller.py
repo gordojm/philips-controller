@@ -99,8 +99,13 @@ class Controller:
         return [outcomes[light.id] for light in lights]
 
     def run_action(self, action: QuickAction) -> list[Outcome]:
+        settings, skipped = self.resolve(action)
+        return [*self.apply(settings), *(Outcome(light, supported=False) for light in skipped)]
+
+    def resolve(self, action: QuickAction) -> tuple[dict[str, Settings], list[Light]]:
+        """What the action does to each light, by id, and the lights that cannot do their part."""
         settings: dict[str, Settings] = {}
-        unsupported: dict[str, Outcome] = {}
+        unsupported: dict[str, Light] = {}
         for step in action.steps:
             for light in self.config.lights_in(step.target, step.target_id):
                 if step.scene is not None:
@@ -108,11 +113,10 @@ class Controller:
                 else:
                     chosen = step.settings.get(light.system)
                 if chosen is None:
-                    unsupported[light.id] = Outcome(light, supported=False)
+                    unsupported[light.id] = light
                 else:
                     settings[light.id] = chosen
-        skipped = [outcome for light_id, outcome in unsupported.items() if light_id not in settings]
-        return [*self.apply(settings), *skipped]
+        return settings, [light for i, light in unsupported.items() if i not in settings]
 
     def run_scene(self, scene: Scene) -> list[Outcome]:
         """Show a Hue scene on all its lights."""

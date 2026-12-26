@@ -4,8 +4,8 @@ from __future__ import annotations
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-from philips_controller.capture import CaptureError, capture, save_action, summarize
-from philips_controller.config import ConfigStore, Light
+from philips_controller.capture import CaptureError, capture, extend, save_action, summarize
+from philips_controller.config import ConfigStore, Light, QuickAction
 from philips_controller.controller import Controller
 from philips_controller.network import Network
 from philips_controller.sync_window import use_native_resolution
@@ -82,16 +82,64 @@ class CaptureWindow:
             return
         finally:
             self._root.configure(cursor="")
-        summary = "\n".join(summarize(config, action, controller.systems))
-        if note:
-            summary += f"\n\n{note}"
+
+        def lines(shown: QuickAction) -> str:
+            return "\n".join(summarize(config, shown, controller.systems))
+
         existing = controller.find_action(action.name)
-        if existing and not messagebox.askokcancel(
-            TITLE, f'Replace "{existing.name}"?\n\n{summary}', default="cancel", parent=self._root
-        ):
-            return
+        if existing:
+            text = f"Saved now:\n{lines(existing)}\n\nJust captured:\n{lines(action)}"
+            extended = extend(controller, existing, action)
+            if extended is None:
+                if not messagebox.askokcancel(
+                    TITLE, f'Replace "{existing.name}"?\n\n{text}', default="cancel",
+                    parent=self._root,
+                ):
+                    return
+            else:
+                part, complete = extended
+                text += '\n\n"Add to it" keeps what is saved and adds '
+                same = part.steps == action.steps
+                text += "what you just captured." if same else f"only:\n{lines(part)}"
+                answer = ask_add_or_replace(
+                    self._root, f'"{existing.name}" already exists.\n\n{text}'
+                )
+                if answer is None:
+                    return
+                if answer == "add":
+                    action = complete
+        summary = lines(action) + (f"\n\n{note}" if note else "")
         save_action(config, action)
         self._store.save(config)
         self._saved = True
         messagebox.showinfo(TITLE, f'Saved "{action.name}".\n\n{summary}', parent=self._root)
         self._root.destroy()
+
+
+def ask_add_or_replace(parent: tk.Misc, text: str) -> str | None:
+    """"add", "replace", or None if cancelled."""
+    dialog = tk.Toplevel(parent)
+    dialog.title(TITLE)
+    dialog.transient(parent)
+    dialog.resizable(False, False)
+    answers: list[str] = []
+
+    def answer(value: str) -> None:
+        answers.append(value)
+        dialog.destroy()
+
+    frame = ttk.Frame(dialog, padding=16)
+    frame.pack()
+    ttk.Label(frame, text=text, wraplength=parent.winfo_fpixels("5i")).pack(anchor="w")
+    buttons = ttk.Frame(frame)
+    buttons.pack(anchor="e", pady=(16, 0))
+    add = ttk.Button(buttons, text="Add to it", command=lambda: answer("add"))
+    add.pack(side="left")
+    ttk.Button(buttons, text="Replace", command=lambda: answer("replace")).pack(side="left", padx=8)
+    ttk.Button(buttons, text="Cancel", command=dialog.destroy).pack(side="left")
+    dialog.bind("<Return>", lambda _event: dialog.focus_get().invoke())
+    dialog.bind("<Escape>", lambda _event: dialog.destroy())
+    dialog.grab_set()
+    add.focus_set()
+    parent.wait_window(dialog)
+    return answers[0] if answers else None

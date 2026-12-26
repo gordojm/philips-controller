@@ -58,6 +58,13 @@ class CliTest(unittest.TestCase):
             self.assertEqual(self.app.run(["capture", "Movie night"]), CANCELLED)
         self.saved.assert_not_called()
 
+    def test_capture_can_add_to_an_action(self):
+        with mock.patch("builtins.input", return_value="a"):
+            self.assertEqual(self.app.run(["capture", "Movie night"]), OK)
+        steps = self.store.load().quick_actions[0].steps
+        self.assertEqual([(s.target, s.settings["wiz"]["dimming"]) for s in steps],
+                         [("group", 15), ("light", 60)])
+
     def test_rename(self):
         self.app.run(["rename", "Shelves", "Desk"])
         self.assertEqual(self.store.load().groups[0].name, "Desk")

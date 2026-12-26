@@ -61,7 +61,9 @@ WiZ bulbs do not share the quick actions you made in the WiZ app, so you copy th
 2. Choose "Capture new quick action..." in either menu.
 3. Name it, choose which lights it controls, and click "Capture".
 
-You can capture Hue lights in the same way, together with WiZ lights or on their own. `lights actions` lists your quick actions and `lights delete NAME` removes one.
+You can capture Hue lights in the same way, together with WiZ lights or on their own. To add more lights to a quick action, capture them with the same name and choose "Add to it".
+
+`lights actions` lists your quick actions and `lights delete NAME` removes one.
 
 ## Commands
 

@@ -6,7 +6,9 @@ import threading
 from collections.abc import Callable, Sequence
 
 from philips_controller import context_menu, migration, startup, windows
-from philips_controller.capture import CaptureError, capture, check_name, save_action, summarize
+from philips_controller.capture import (
+    CaptureError, capture, check_name, extend, save_action, summarize,
+)
 from philips_controller.commands import parse_command
 from philips_controller.config import (
     Bridge, Config, ConfigError, ConfigMissing, ConfigStore, Light, QuickAction,
@@ -253,11 +255,13 @@ class App:
     def _capture_now(self, controller: Controller, name: str) -> int:
         config = controller.config
         name = check_name(config, name)
-        existing = controller.find_action(name)
-        if existing and input(f'Replace "{existing.name}"? [y/N] ').strip().lower() != "y":
-            self._print("Nothing was saved.")
-            return CANCELLED
         action, note = capture(controller, name, config.lights)
+        if existing := controller.find_action(name):
+            chosen = self._add_or_replace(controller, existing, action)
+            if chosen is None:
+                self._print("Nothing was saved.")
+                return CANCELLED
+            action = chosen
         save_action(config, action)
         self.store.save(config)
         self._print(f'Saved "{action.name}":')
@@ -266,6 +270,20 @@ class App:
         if note:
             self._print(note)
         return OK
+
+    def _add_or_replace(
+        self, controller: Controller, existing: QuickAction, captured: QuickAction
+    ) -> QuickAction | None:
+        extended = extend(controller, existing, captured)
+        if extended is None:
+            answer = input(f'Replace "{existing.name}"? [y/N] ').strip().lower()
+            return captured if answer == "y" else None
+        part, complete = extended
+        self._print(f'"{existing.name}" already exists. It can stay as it is and also do this:')
+        for line in summarize(controller.config, part, controller.systems):
+            self._print(f"  {line}")
+        answer = input("[a]dd this, [r]eplace everything, or cancel? ").strip().lower()
+        return {"a": complete, "add": complete, "r": captured, "replace": captured}.get(answer)
 
     def _delete(self, config: Config, args: Sequence[str]) -> int:
         action = self._find_action(config, args)
