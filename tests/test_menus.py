@@ -47,8 +47,9 @@ class BuildMenuTest(unittest.TestCase):
     def test_one_room(self):
         self.assertEqual(labels(build_menu(with_actions(make_config(), 2))), [
             "Action 0", "Action 1", "Studio on", "Studio off", "Shelves", "Lamp 2", "Brightness",
-            "Capture new quick action...", "Sync lights...",
+            "Capture new quick action...", "Manage quick actions...", "Sync lights...",
         ])
+        self.assertNotIn("Manage quick actions...", labels(build_menu(make_config())))
 
     def test_several_rooms(self):
         items = build_menu(two_rooms())
@@ -104,7 +105,7 @@ class BuildMenuTest(unittest.TestCase):
                     name, *rest = entry.args
                     if name == "run":
                         self.assertIsNotNone(controller.find_action(*rest))
-                    elif name not in ("sync", "capture"):
+                    elif name not in ("sync", "capture", "manage"):
                         self.assertTrue(controller.find_target(name))
                         self.assertIsNotNone(parse_command(*rest))
 

@@ -41,7 +41,7 @@ After the first sync, the app offers to add the desktop menu and to open the tra
 
 ## Desktop menu and tray icon
 
-Both show the same menu: quick actions, on and off, brightness, Hue scenes, "Capture new quick action..." and "Sync lights...". The tray icon also has "Open on startup".
+Both show the same menu: quick actions, on and off, brightness, Hue scenes, "Capture new quick action...", "Manage quick actions..." and "Sync lights...". The tray icon also has "Open on startup".
 
 ```powershell
 lights menu install     # add the desktop menu
@@ -63,7 +63,7 @@ WiZ bulbs do not share the quick actions you made in the WiZ app, so you copy th
 
 You can capture Hue lights in the same way, together with WiZ lights or on their own. To add more lights to a quick action, capture them with the same name and choose "Add to it".
 
-`lights actions` lists your quick actions and `lights delete NAME` removes one.
+To rename or delete quick actions, choose "Manage quick actions..." in either menu. In a terminal, `lights actions` lists them and `lights delete NAME` removes one.
 
 ## Commands
 

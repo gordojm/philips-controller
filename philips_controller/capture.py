@@ -99,6 +99,14 @@ def extend(
     return QuickAction(existing.name, part), QuickAction(existing.name, steps)
 
 
+def rename_action(config: Config, action: QuickAction, name: str) -> None:
+    name = check_name(config, name)
+    for other in config.quick_actions:
+        if other is not action and normalize(other.name) == normalize(name):
+            raise CaptureError(f'There is already a quick action called "{other.name}".')
+    action.name = name
+
+
 def save_action(config: Config, action: QuickAction) -> None:
     """Add the action to the config, replacing one with the same name in place."""
     for index, existing in enumerate(config.quick_actions):

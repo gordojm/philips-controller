@@ -40,6 +40,7 @@ Quick actions:
   lights capture          save what the lights are doing now, choosing which ones
   lights capture NAME     the same for all lights, without a window
   lights delete NAME      delete one
+  lights manage           rename or delete them in a window
 
 Setup:
   lights sync             look up lights, name them and organize groups
@@ -103,6 +104,7 @@ class App:
             "actions": self._actions,
             "capture": self._capture,
             "delete": self._delete,
+            "manage": self._manage,
             "bridge": self._bridge,
             "run": self._run_action,
             "scene": self._run_scene,
@@ -290,6 +292,12 @@ class App:
         config.quick_actions.remove(action)
         self.store.save(config)
         self._print(f'Deleted "{action.name}".')
+        return OK
+
+    def _manage(self, _config: Config, _args: Sequence[str]) -> int:
+        from philips_controller.actions_window import ActionsWindow
+
+        ActionsWindow(self.store, self.network).show()
         return OK
 
     def _run_action(self, config: Config, args: Sequence[str]) -> int:

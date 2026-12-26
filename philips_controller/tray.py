@@ -12,7 +12,7 @@ from PIL import Image
 
 from philips_controller import startup
 from philips_controller.config import Config, ConfigError, ConfigMissing, ConfigStore
-from philips_controller.menu import CAPTURE, SYNC, Entry, MenuItem, Separator, Submenu, build_menu
+from philips_controller.menu import WINDOWS, Entry, MenuItem, Separator, Submenu, build_menu
 from philips_controller.windows import APP_NAME, icon_path, launch
 
 log = logging.getLogger(__name__)
@@ -111,7 +111,7 @@ class Tray:
 
     def _action(self, entry: Entry) -> Callable[[pystray.Icon, pystray.MenuItem], None]:
         def on_click(_icon: pystray.Icon, _item: pystray.MenuItem) -> None:
-            if entry in (SYNC, CAPTURE):
+            if entry in WINDOWS:
                 launch(entry.args)  # windows run in their own process
             else:
                 self._workers.submit(self._execute, entry.args)

@@ -98,7 +98,7 @@ _FIXED: dict[str, Command] = {
 # Words the command line uses for something other than changing a light.
 RESERVED = {
     "all", "status", "info", "help", "sync", "rename", "capture", "run", "actions", "delete",
-    "menu", "tray", "startup", "bridge", "scene",
+    "manage", "menu", "tray", "startup", "bridge", "scene",
 }
 
 

@@ -39,6 +39,8 @@ MenuItem = Entry | Submenu | Separator
 
 SYNC = Entry("Sync lights...", ("sync",))
 CAPTURE = Entry("Capture new quick action...", ("capture",))
+MANAGE = Entry("Manage quick actions...", ("manage",))
+WINDOWS = (SYNC, CAPTURE, MANAGE)  # entries that open a window
 
 
 def build_menu(config: Config | None) -> tuple[MenuItem, ...]:
@@ -69,7 +71,10 @@ def build_menu(config: Config | None) -> tuple[MenuItem, ...]:
     items.append(_brightness("all"))
     if config.scenes:
         items.append(_hue_scenes(config.scenes))
-    items += [Separator(), CAPTURE, SYNC]
+    items += [Separator(), CAPTURE]
+    if actions:
+        items.append(MANAGE)
+    items.append(SYNC)
     return tuple(items)
 
 
