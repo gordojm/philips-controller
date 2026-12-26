@@ -1,0 +1,102 @@
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from tests.fakes import FakeTransport, make_config, start_bulbs
+from wiz_controller.cli import CANCELLED, FAILED, OK, App, UsageError, run_for_window
+from wiz_controller.config import ConfigStore, QuickAction, Step
+
+
+class CliTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.saved = mock.Mock()
+        self.store = ConfigStore(Path(folder.name) / "config.json", on_save=self.saved)
+        self.bulbs = start_bulbs(self, 3)
+        self.transport = FakeTransport(self.bulbs, attempts=1)
+        config = make_config()
+        config.quick_actions = [
+            QuickAction("Movie night", [Step("group", {"state": True, "dimming": 15}, "g1")])
+        ]
+        self.store.save(config)
+        self.saved.reset_mock()
+        self.lines = []
+        self.app = App(self.store, self.transport, output=self.lines.append)
+
+    def levels(self):
+        return [b.pilot["dimming"] if b.pilot["state"] else 0 for b in self.bulbs]
+
+    def test_control(self):
+        self.assertEqual(self.app.run(["40"]), OK)
+        self.assertEqual(self.app.run(["lamp", "2", "off"]), OK)
+        self.assertEqual(self.levels(), [40, 40, 0])
+        self.app.run(["movie", "night"])
+        self.assertEqual(self.levels(), [15, 15, 0])
+        self.app.run(["Shelves", "off"])
+        self.app.run(["run", "Movie night"])
+        self.assertEqual(self.levels(), [15, 15, 0])
+
+    def test_status(self):
+        self.app.run([])
+        self.assertEqual(self.lines[0], "Studio / Shelves")
+        self.assertIn("on 60% 3000K", self.lines[1])
+
+    def test_capture_and_delete(self):
+        self.app.run(["capture", "Work"])
+        self.assertEqual([a.name for a in self.store.load().quick_actions], ["Movie night", "Work"])
+        self.app.run(["delete", "work"])
+        self.assertEqual(len(self.store.load().quick_actions), 1)
+        self.assertEqual(self.saved.call_count, 2, "each save refreshes the menus")
+
+    def test_capture_asks_before_replacing(self):
+        with mock.patch("builtins.input", return_value=""):
+            self.assertEqual(self.app.run(["capture", "Movie night"]), CANCELLED)
+        self.saved.assert_not_called()
+
+    def test_rename(self):
+        self.app.run(["rename", "Shelves", "Desk"])
+        self.assertEqual(self.store.load().groups[0].name, "Desk")
+
+    def test_mistakes(self):
+        for args in (["nonsense"], ["delete", "nope"], ["menu"], ["startup", "maybe"], ["run"]):
+            with self.subTest(args), self.assertRaises(UsageError):
+                self.app.run(args)
+
+    def test_menu_commands_only_report_real_problems(self):
+        def run(*args):
+            return run_for_window(args, self.store, self.transport)
+
+        self.assertIsNone(run("all", "on"))
+        self.bulbs[0].close()
+        self.transport.bulbs = self.bulbs[1:]
+        self.assertIsNone(run("all", "on"), "some lights answered")
+        self.assertIn("Lamp 0: no answer", run("Lamp 0", "on"))
+        self.assertIn("no quick action", run("run", "gone"))
+
+    def test_first_sync_offers_the_menu_and_startup(self):
+        for answers, installed, enabled in (((True, False), 1, 0), ((False, True), 0, 1)):
+            with (
+                self.subTest(answers),
+                mock.patch("wiz_controller.cli.context_menu") as menu,
+                mock.patch("wiz_controller.cli.startup") as startup,
+                mock.patch("wiz_controller.cli.windows") as windows,
+                mock.patch("wiz_controller.sync_window.sync", return_value=make_config()),
+            ):
+                menu.is_installed.return_value = startup.is_enabled.return_value = False
+                windows.ask.side_effect = answers
+                self.app.run(["sync"])
+                self.assertEqual(windows.ask.call_count, 0, "not on later syncs")
+                self.store.path.unlink()
+                self.app.run(["sync"])
+                self.assertEqual(menu.install.call_count, installed)
+                self.assertEqual(startup.enable.call_count, enabled)
+                self.store.save(make_config())
+
+    def test_unreachable(self):
+        for bulb in self.bulbs:
+            bulb.close()
+        self.transport.bulbs = []
+        self.assertEqual(self.app.run(["on"]), FAILED)
+        self.assertEqual(len(self.lines), 3)

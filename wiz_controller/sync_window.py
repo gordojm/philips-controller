@@ -46,7 +46,7 @@ class SyncWindow:
         self._items: dict[str, Room | Group | Light] = {}
         self._selected: str | None = None
 
-        _use_native_resolution()
+        use_native_resolution()
         self._root = tk.Tk()
         self._root.title(TITLE)
         self._root.protocol("WM_DELETE_WINDOW", self._cancel)
@@ -400,7 +400,7 @@ class SyncWindow:
         self._root.destroy()
 
 
-def _use_native_resolution() -> None:
+def use_native_resolution() -> None:
     """Without this, Windows stretches the window and the text looks blurry."""
     if sys.platform == "win32":
         ctypes.windll.shcore.SetProcessDpiAwareness(1)

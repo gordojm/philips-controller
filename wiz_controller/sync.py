@@ -132,6 +132,8 @@ class SyncSession:
         for other in self._items():
             if other is not ignore and normalize(other.name) == normalize(name):
                 raise SyncError(f'"{other.name}" is already in use.')
+        if any(normalize(a.name) == normalize(name) for a in self.config.quick_actions):
+            raise SyncError(f'"{name}" is the name of a quick action.')
         return name
 
     def _items(self) -> list[Room | Group | Light]:

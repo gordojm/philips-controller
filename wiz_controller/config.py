@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Literal
@@ -96,8 +97,11 @@ def default_path() -> Path:
 
 
 class ConfigStore:
-    def __init__(self, path: Path | None = None):
+    def __init__(
+        self, path: Path | None = None, on_save: Callable[[Config], None] | None = None
+    ):
         self.path = path or default_path()
+        self._on_save = on_save
 
     def load(self) -> Config:
         try:
@@ -112,6 +116,11 @@ class ConfigStore:
             raise ConfigError(f"Unexpected content in {self.path}: {error!r}") from error
 
     def save(self, config: Config) -> None:
+        self._write(config)
+        if self._on_save:
+            self._on_save(config)
+
+    def _write(self, config: Config) -> None:
         """Write to a temporary file and swap it in, so a crash cannot leave half a file."""
         self.path.parent.mkdir(parents=True, exist_ok=True)
         content = json.dumps({"version": VERSION, **asdict(config)}, indent=2, ensure_ascii=False)
@@ -129,7 +138,7 @@ class ConfigStore:
         config = self.load()
         for light in config.lights:
             light.ip = ip_by_mac.get(light.mac, light.ip)
-        self.save(config)
+        self._write(config)
 
 
 def _from_dict(raw: dict[str, Any]) -> Config:

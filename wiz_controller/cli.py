@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
+from wiz_controller import context_menu, startup, windows
+from wiz_controller.capture import CaptureError, capture, check_name, save_action, summarize
 from wiz_controller.commands import parse_command
-from wiz_controller.config import Config, ConfigError, ConfigMissing, ConfigStore, Light
+from wiz_controller.config import Config, ConfigError, ConfigMissing, ConfigStore, Light, QuickAction
 from wiz_controller.controller import Controller, Outcome
 from wiz_controller.pilot import describe, follows_rhythm
 from wiz_controller.protocol import Transport
@@ -27,50 +29,100 @@ Commands:
   rhythm               go back to the rhythm set in the WiZ app
   QUICK ACTION         run one of your quick actions, by name
 
+Quick actions:
+  wiz actions          list them
+  wiz capture          save what the lights are doing now, choosing which ones
+  wiz capture NAME     the same for all lights, without a window
+  wiz delete NAME      delete one
+
 Setup:
   wiz sync             look up lights, name them and organize groups
   wiz rename OLD NEW   rename a room, group or light
+  wiz menu install     add the menu to the desktop right-click menu (or: uninstall)
+  wiz tray             show the tray icon
+  wiz startup on       show the tray icon when Windows starts (or: off)
 """
 
-OK, FAILED, USAGE_ERROR = 0, 1, 2
+OK, FAILED, USAGE_ERROR, CANCELLED = 0, 1, 2, 3
 NO_ANSWER = "no answer (switched off at the wall, or not on this network)"
 
 
 class UsageError(Exception):
-    pass
+    """The command line makes no sense. The message is meant for the user."""
+
+
+EXPECTED_ERRORS = (UsageError, ConfigError, SyncError, CaptureError, FileNotFoundError)
 
 
 class App:
-    def __init__(self, store: ConfigStore, transport: Transport):
+    def __init__(
+        self,
+        store: ConfigStore,
+        transport: Transport,
+        output: Callable[[str], object] = print,
+        windowed: bool = False,
+    ):
         self.store = store
         self.transport = transport
+        self._print = output
+        self._windowed = windowed
 
     def run(self, args: Sequence[str]) -> int:
-        first = args[0].lower() if args else ""
+        first, rest = (args[0].lower(), args[1:]) if args else ("", [])
         if first in ("help", "-h", "--help", "/?"):
-            print(USAGE)
+            self._print(USAGE)
             return OK
         if first == "sync":
-            return OK if self.sync() else FAILED
+            return OK if self.sync() else CANCELLED
+        if first == "tray":
+            return self._tray()
+        if first == "startup":
+            return self._startup(rest)
+        if first == "menu" and rest == ["uninstall"]:
+            context_menu.uninstall()
+            self._print("Removed from the desktop right-click menu.")
+            return OK
         config = self._load_or_sync()
         if config is None:
-            return FAILED
-        if first == "rename":
-            return self._rename(config, args[1:])
+            return CANCELLED
+        setup_commands = {
+            "rename": self._rename,
+            "menu": self._menu,
+            "actions": self._actions,
+            "capture": self._capture,
+            "delete": self._delete,
+            "run": self._run_action,
+        }
+        if first in setup_commands:
+            return setup_commands[first](config, rest)
         return self._control(Controller(config, self.transport, self.store), args)
 
     def sync(self) -> Config | None:
         from wiz_controller.sync_window import sync  # tkinter is slow to import
 
+        is_first = not self.store.path.exists()
         config = sync(self.store, self.transport)
-        print(f"Saved to {self.store.path}" if config else "Nothing was saved.")
+        self._print(f"Saved to {self.store.path}" if config else "Nothing was saved.")
+        if config and is_first:
+            self._offer_extras(config)
         return config
+
+    def _offer_extras(self, config: Config) -> None:
+        if not context_menu.is_installed() and windows.ask(
+            "Your lights are ready.\n\nAdd WiZ Controller to the desktop right-click menu?"
+        ):
+            context_menu.install(config)
+        if not startup.is_enabled() and windows.ask(
+            "Open WiZ Controller in the tray every time Windows starts?"
+        ):
+            startup.enable()
+            windows.launch(("tray",))
 
     def _load_or_sync(self) -> Config | None:
         try:
             return self.store.load()
         except ConfigMissing:
-            print("No lights set up yet. Looking for them...")
+            self._print("No lights set up yet. Looking for them...")
             return self.sync()
 
     def _rename(self, config: Config, names: Sequence[str]) -> int:
@@ -82,8 +134,82 @@ class App:
             raise UsageError(f'Nothing is called "{names[0]}".')
         session.rename(item, names[1])
         self.store.save(session.finish())
-        print(f"{names[0]} -> {item.name}")
+        self._print(f"{names[0]} -> {item.name}")
         return OK
+
+    def _menu(self, config: Config, args: Sequence[str]) -> int:
+        if list(args) != ["install"]:
+            raise UsageError("Use: wiz menu install, or wiz menu uninstall")
+        context_menu.install(config)
+        self._print("Added. Right-click the desktop to see it.")
+        return OK
+
+    def _startup(self, args: Sequence[str]) -> int:
+        if list(args) == ["on"]:
+            startup.enable()
+        elif list(args) == ["off"]:
+            startup.disable()
+        elif args:
+            raise UsageError("Use: wiz startup on, or wiz startup off")
+        self._print(f"Open on startup: {'on' if startup.is_enabled() else 'off'}")
+        return OK
+
+    def _tray(self) -> int:
+        if not self._windowed:  # started from a console: do not tie it up
+            windows.launch(("tray",))
+            self._print("WiZ Controller is in the tray, next to the clock.")
+            return OK
+        from wiz_controller.tray import SingleInstance, Tray
+
+        instance = SingleInstance()
+        if instance.acquired:
+            Tray(self.store, lambda args: run_for_window(args, self.store, self.transport)).run()
+        instance.release()
+        return OK
+
+    def _actions(self, config: Config, _args: Sequence[str]) -> int:
+        for action in config.quick_actions:
+            self._print(action.name)
+            for line in summarize(config, action):
+                self._print(f"  {line}")
+        return OK
+
+    def _capture(self, config: Config, args: Sequence[str]) -> int:
+        if not args:
+            from wiz_controller.capture_window import CaptureWindow
+
+            return OK if CaptureWindow(self.store, self.transport).show() else CANCELLED
+        controller = Controller(config, self.transport, self.store)
+        name = check_name(config, " ".join(args))
+        existing = controller.find_action(name)
+        if existing and input(f'Replace "{existing.name}"? [y/N] ').strip().lower() != "y":
+            self._print("Nothing was saved.")
+            return CANCELLED
+        action = capture(controller, name, config.lights)
+        save_action(config, action)
+        self.store.save(config)
+        self._print(f'Saved "{action.name}":')
+        for line in summarize(config, action):
+            self._print(f"  {line}")
+        return OK
+
+    def _delete(self, config: Config, args: Sequence[str]) -> int:
+        action = self._find_action(config, args)
+        config.quick_actions.remove(action)
+        self.store.save(config)
+        self._print(f'Deleted "{action.name}".')
+        return OK
+
+    def _run_action(self, config: Config, args: Sequence[str]) -> int:
+        action = self._find_action(config, args)
+        return self._report(Controller(config, self.transport, self.store).run_action(action))
+
+    def _find_action(self, config: Config, args: Sequence[str]) -> QuickAction:
+        name = " ".join(args)
+        action = Controller(config, self.transport).find_action(name)
+        if action is None:
+            raise UsageError(f'There is no quick action called "{name}".')
+        return action
 
     def _control(self, controller: Controller, args: Sequence[str]) -> int:
         # Names can contain spaces, so try the longest name first.
@@ -97,9 +223,9 @@ class App:
             if rest.lower() == "info":
                 return self._info(controller, lights)
             if split == 0 and (action := controller.find_action(rest)):
-                return _report(controller.run_action(action))
+                return self._report(controller.run_action(action))
             if command := parse_command(rest):
-                return _report(controller.run(command, lights))
+                return self._report(controller.run(command, lights))
         raise UsageError(f'I don\'t understand "{" ".join(args)}".')
 
     def _status(self, controller: Controller, lights: list[Light]) -> int:
@@ -115,10 +241,10 @@ class App:
             for title, members in sections:
                 members = [x for x in members if x.mac in macs and x.room_id == room.id]
                 if members:
-                    print(f"{room.name} / {title}")
+                    self._print(f"{room.name} / {title}")
                 for light in members:
                     pilot = pilots[light.mac]
-                    print(f"  {light.name:{width}}  {describe(pilot) if pilot else NO_ANSWER}")
+                    self._print(f"  {light.name:{width}}  {describe(pilot) if pilot else NO_ANSWER}")
         return OK if any(pilots.values()) else FAILED
 
     def _info(self, controller: Controller, lights: list[Light]) -> int:
@@ -127,39 +253,60 @@ class App:
             {light.ip: ("getSystemConfig", {}) for light in lights if pilots[light.mac]}
         )
         for light in lights:
-            print(light.name)
+            self._print(light.name)
             pilot = pilots[light.mac]
             if not pilot:
-                print(f"  {NO_ANSWER}")
+                self._print(f"  {NO_ANSWER}")
                 continue
             system = systems.get(light.ip, {}).get("result", {})
-            print(f"  state     {describe(pilot)}")
-            print(f"  rhythm    {'active' if follows_rhythm(pilot) else 'not active'}")
-            print(f"  signal    {pilot.get('rssi', '?')} dBm")
-            print(f"  range     {light.min_temp}-{light.max_temp}K")
-            print(f"  firmware  {system.get('fwVersion', '?')} ({system.get('moduleName', '?')})")
-            print(f"  address   {light.ip} ({light.mac})")
+            self._print(f"  state     {describe(pilot)}")
+            self._print(f"  rhythm    {'active' if follows_rhythm(pilot) else 'not active'}")
+            self._print(f"  signal    {pilot.get('rssi', '?')} dBm")
+            self._print(f"  range     {light.min_temp}-{light.max_temp}K")
+            self._print(f"  firmware  {system.get('fwVersion', '?')} ({system.get('moduleName', '?')})")
+            self._print(f"  address   {light.ip} ({light.mac})")
         return OK if any(pilots.values()) else FAILED
 
+    def _report(self, outcomes: list[Outcome]) -> int:
+        for outcome in outcomes:
+            if not outcome.reached:
+                self._print(f"{outcome.light.name}: {NO_ANSWER}")
+            elif outcome.error:
+                self._print(f"{outcome.light.name}: {outcome.error}")
+        return OK if any(outcome.ok for outcome in outcomes) else FAILED
 
-def _report(outcomes: list[Outcome]) -> int:
-    for outcome in outcomes:
-        if not outcome.reached:
-            print(f"{outcome.light.name}: {NO_ANSWER}")
-        elif outcome.error:
-            print(f"{outcome.light.name}: {outcome.error}")
-    return OK if any(outcome.ok for outcome in outcomes) else FAILED
+
+def run_for_window(args: Sequence[str], store: ConfigStore, transport: Transport) -> str | None:
+    """Run a menu command. Returns the problem to show, or None if it worked."""
+    lines: list[str] = []
+    try:
+        code = App(store, transport, output=lines.append, windowed=True).run(args)
+    except EXPECTED_ERRORS as error:
+        return str(error)
+    return None if code in (OK, CANCELLED) else "\n".join(lines)
+
+
+def _create_store() -> ConfigStore:
+    return ConfigStore(on_save=context_menu.refresh)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    args = sys.argv[1:] if argv is None else argv
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(errors="replace")  # names may not fit the console's encoding
     try:
-        return App(ConfigStore(), Transport()).run(args)
+        return App(_create_store(), Transport()).run(sys.argv[1:] if argv is None else argv)
     except UsageError as error:
         print(f"{error}\nRun 'wiz help' to see the commands.", file=sys.stderr)
         return USAGE_ERROR
-    except (ConfigError, SyncError) as error:
+    except EXPECTED_ERRORS as error:
         print(error, file=sys.stderr)
         return FAILED
+
+
+def main_windowed() -> int:
+    """There is no console here, so problems show in a message box."""
+    problem = run_for_window(sys.argv[1:], _create_store(), Transport())
+    if problem is not None:
+        windows.show_warning(problem or "Something went wrong.")
+        return FAILED
+    return OK
