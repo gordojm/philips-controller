@@ -79,6 +79,9 @@ class SyncWindow:
         self._tree.column("status", width=round(240 * scale))
         self._tree.grid(row=1, column=0, columnspan=2, sticky="nsew", pady=8)
         self._tree.bind("<<TreeviewSelect>>", self._on_select)
+        self._tree.bind("<Button-1>", self._on_click)
+        self._tree.bind("<Double-1>", lambda _event: None)  # its second click is not a deselect
+        self._root.bind("<Escape>", lambda _event: self._deselect())
 
         naming = ttk.LabelFrame(frame, text="Selected (its lights blink)", padding=8)
         naming.grid(row=2, column=0, columnspan=2, sticky="ew")
@@ -92,6 +95,8 @@ class SyncWindow:
         self._rename_button.grid(row=0, column=1, padx=(8, 0))
         self._blink_button = ttk.Button(naming, text="Blink again", command=self._blink)
         self._blink_button.grid(row=0, column=2, padx=(8, 0))
+        self._deselect_button = ttk.Button(naming, text="Deselect", command=self._deselect)
+        self._deselect_button.grid(row=0, column=3, padx=(8, 0))
 
         grouping = ttk.LabelFrame(frame, text="Groups", padding=8)
         grouping.grid(row=3, column=0, columnspan=2, sticky="ew", pady=8)
@@ -246,6 +251,28 @@ class SyncWindow:
         self._update_buttons()
         self._blink()
 
+    def _on_click(self, event: tk.Event) -> str | None:
+        """Clicking the selected row again, or the empty area, deselects it."""
+        if self._tree.identify_region(event.x, event.y) in ("heading", "separator"):
+            return None
+        if "indicator" in self._tree.identify_element(event.x, event.y):
+            return None  # the expand/collapse arrow
+        row = self._tree.identify_row(event.y)
+        if row and row != self._selected:
+            return None
+        self._deselect()
+        return "break"
+
+    def _deselect(self) -> None:
+        self._selected = None
+        self._tree.selection_set(())
+        self._name.set("")
+        self._update_buttons()
+        self._stop_blinking()
+
+    def _stop_blinking(self) -> None:
+        self._blinker.blink([])  # eases the current lights back
+
     def _blink(self) -> None:
         item = self._current()
         config = self._session.config
@@ -269,6 +296,7 @@ class SyncWindow:
             self._rename_button: item is not None,
             self._name_entry: item is not None,
             self._blink_button: item is not None and not offline,
+            self._deselect_button: item is not None,
             self._add_button: bool(light and light.group_id is None and self._group.get()),
             self._remove_button: bool(light and (light.group_id or offline)),
             self._reset_button: bool(config.groups),
@@ -289,6 +317,7 @@ class SyncWindow:
         except SyncError as error:
             messagebox.showwarning(TITLE, str(error), parent=self._root)
             return
+        self._stop_blinking()  # the lights have been identified by now
         self._refresh(select or result)
 
     def _rename(self) -> None:
