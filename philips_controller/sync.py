@@ -5,6 +5,7 @@ A session edits a copy of the config. Nothing is saved until `finish()`.
 from __future__ import annotations
 
 import copy
+from dataclasses import replace
 
 from philips_controller.commands import is_reserved
 from philips_controller.config import (
@@ -28,6 +29,10 @@ class SyncSession:
         self.changed = False
         # Rooms of different systems with the same name, probably one physical room.
         self.same_rooms: list[tuple[Room, Room]] = []
+        self.unauthorized: list[Bridge] = []
+        self.extra_bridges: dict[str, Bridge] = {}  # connected by address, not in the config yet
+        self.disconnected: set[str] = set()  # bridges whose keys to forget when finishing
+        self.notes: list[str] = []
         self._original = copy.deepcopy(self.config)
         self._names: dict[str, str] = {}
         self._favorites: list[str] = []
@@ -36,6 +41,8 @@ class SyncSession:
 
     def merge(self, findings: Findings) -> None:
         """Add new lights and refresh known ones. The user's names and groups always win."""
+        findings = self._without_disconnected(findings)
+        self.unauthorized, self.notes = findings.unauthorized, findings.notes
         found = sorted(findings.lights, key=lambda f: (f.system, f.room_id, f.group_id or "~"))
         self._names |= findings.names
         self.online = {item.id for item in found if item.online}
@@ -52,6 +59,22 @@ class SyncSession:
             self._favorites += [f for f in item.favorites if f not in self._favorites]
         for place in (*self.config.rooms, *self.config.groups):
             self._use_device_name(place, self._names.get(place.id), "hue")
+
+    def known_bridges(self) -> Config:
+        """What a lookup needs to know: also the bridges connected during this session."""
+        known = {bridge.id: bridge for bridge in self.config.bridges}
+        return replace(self.config, bridges=[*({**known, **self.extra_bridges}).values()])
+
+    def _without_disconnected(self, findings: Findings) -> Findings:
+        gone = [b for b in findings.bridges if b.id in self.disconnected]
+        if not gone:
+            return findings
+        return replace(
+            findings,
+            lights=[x for x in findings.lights if x.bridge_id not in self.disconnected],
+            bridges=[b for b in findings.bridges if b not in gone],
+            unauthorized=[*findings.unauthorized, *gone],
+        )
 
     def _update_bridge(self, bridge: Bridge, findings: Findings) -> None:
         known = self.config.bridge(bridge.id)
@@ -79,6 +102,8 @@ class SyncSession:
         config.scenes = [s for s in config.scenes if s.bridge_id != bridge.id]
         config.lights = [light for light in config.lights if light.bridge_id != bridge.id]
         self._drop_unused()
+        self.disconnected.add(bridge.id)
+        self.unauthorized.append(bridge)
         self.changed = True
 
     # -- naming -----------------------------------------------------------------
@@ -129,10 +154,11 @@ class SyncSession:
             return
 
     def _note_same_room(self, item: Item, name: str) -> None:
+        if item.name_from != "placeholder":
+            return  # not new, so the user has already been asked
         other = self.find(name)
-        pair = (item, other)
-        if isinstance(item, Room) and isinstance(other, Room) and pair not in self.same_rooms:
-            self.same_rooms.append(pair)
+        if isinstance(item, Room) and isinstance(other, Room):
+            self.same_rooms.append((item, other))
 
     def _items(self) -> list[Item]:
         return [*self.config.rooms, *self.config.groups, *self.config.lights]

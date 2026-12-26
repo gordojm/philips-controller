@@ -1,11 +1,14 @@
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
-from tests.fakes import make_config, start_bulbs, wiz_network
+from tests.fake_bridge import KEY, FakeBridge
+from tests.fakes import make_config, mixed_network, start_bulbs, wiz_network
 from philips_controller.cli import CANCELLED, FAILED, OK, App, UsageError, run_for_window
 from philips_controller.config import ConfigStore, QuickAction, Step
+from philips_controller.sync import SyncSession
 
 
 class CliTest(unittest.TestCase):
@@ -100,3 +103,47 @@ class CliTest(unittest.TestCase):
         self.network._transport.bulbs = []
         self.assertEqual(self.app.run(["on"]), FAILED)
         self.assertEqual(len(self.lines), 3)
+
+
+class BridgeCommandTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.store = ConfigStore(Path(folder.name) / "config.json")
+        self.store.save(make_config())
+        self.bridge = FakeBridge(self)
+        self.network = mixed_network([], self.bridge)
+        self.lines = []
+        self.app = App(self.store, self.network, output=self.lines.append)
+
+    def connect(self, *address):
+        def add_everything(store, network, bridges):
+            session = SyncSession(store.load())
+            session.merge(network.look_up(replace(session.config, bridges=list(bridges))))
+            store.save(session.finish())
+            return store.load()
+
+        self.bridge.button_pressed = True
+        with mock.patch("philips_controller.sync_window.sync", side_effect=add_everything):
+            return self.app.run(["bridge", "connect", *address])
+
+    def test_connect_list_and_disconnect(self):
+        self.app.run(["bridge"])
+        self.assertIn("No Hue Bridge connected", self.lines[-1])
+        self.assertEqual(self.connect(), 0)
+        self.app.run(["bridge", "list"])
+        self.assertEqual(self.lines[-1], "Hue Bridge (127.0.0.1): 4 lights")
+        with mock.patch("builtins.input", return_value=""):
+            self.app.run(["bridge", "disconnect"])
+        self.assertEqual(len(self.store.load().bridges), 1)
+        with mock.patch("builtins.input", return_value="y"):
+            self.app.run(["bridge", "disconnect", "hue", "bridge"])
+        config = self.store.load()
+        self.assertEqual((config.bridges, config.scenes, len(config.lights)), ([], [], 3))
+        self.assertIsNone(self.network._credentials.get(self.bridge.id))
+
+    def test_connect_by_address(self):
+        self.network._discover_bridges = lambda: []
+        self.assertEqual(self.connect(), 1)
+        self.assertEqual(self.connect("127.0.0.1"), 0)
+        self.assertNotIn(KEY, "\n".join(self.lines))

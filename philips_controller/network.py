@@ -53,6 +53,9 @@ class Network:
 
     # -- bridges ------------------------------------------------------------------
 
+    def find_bridges(self) -> list[Bridge]:
+        return self._discover_bridges()
+
     def identify_bridge(self, address: str) -> Bridge | None:
         """The Hue Bridge at an address typed by the user."""
         return discovery.identify(address, self._hue_port)
@@ -65,5 +68,5 @@ class Network:
         self._credentials.set(bridge.id, access)
         return True
 
-    def forget_bridge(self, bridge: Bridge) -> None:
-        self._credentials.delete(bridge.id)
+    def forget_bridge(self, bridge_id: str) -> None:
+        self._credentials.delete(bridge_id)

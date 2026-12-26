@@ -2,16 +2,20 @@
 from __future__ import annotations
 
 import sys
+import threading
 from collections.abc import Callable, Sequence
 
 from philips_controller import context_menu, migration, startup, windows
 from philips_controller.capture import CaptureError, capture, check_name, save_action, summarize
 from philips_controller.commands import parse_command
-from philips_controller.config import Config, ConfigError, ConfigMissing, ConfigStore, Light, QuickAction
+from philips_controller.config import (
+    Bridge, Config, ConfigError, ConfigMissing, ConfigStore, Light, QuickAction,
+)
 from philips_controller.controller import Controller, Outcome
 from philips_controller.network import Network
 from philips_controller.systems.base import SYSTEM_LABELS, LightState, LightSystemError
 from philips_controller.sync import SyncError, SyncSession
+from philips_controller.text import normalize
 
 USAGE = """\
 Usage: lights [NAME] COMMAND
@@ -38,6 +42,8 @@ Quick actions:
 Setup:
   lights sync             look up lights, name them and organize groups
   lights rename OLD NEW   rename a room, group or light
+  lights bridge connect   connect a Hue Bridge (add its address if it is not found)
+  lights bridge           list connected Hue Bridges (or: disconnect [NAME])
   lights menu install     add the menu to the desktop right-click menu (or: uninstall)
   lights tray             show the tray icon
   lights startup on       show the tray icon when Windows starts (or: off)
@@ -78,6 +84,8 @@ class App:
             return OK if self.sync() else CANCELLED
         if first == "tray":
             return self._tray()
+        if first == "bridge" and rest[:1] == ["connect"]:
+            return self._connect_bridge(rest[1:])
         if first == "startup":
             return self._startup(rest)
         if first == "menu" and rest == ["uninstall"]:
@@ -93,6 +101,7 @@ class App:
             "actions": self._actions,
             "capture": self._capture,
             "delete": self._delete,
+            "bridge": self._bridge,
             "run": self._run_action,
         }
         if first in setup_commands:
@@ -103,11 +112,11 @@ class App:
     def _controller(self, config: Config) -> Controller:
         return Controller(config, self.network.systems(config, self.store))
 
-    def sync(self) -> Config | None:
+    def sync(self, bridges: Sequence[Bridge] = ()) -> Config | None:
         from philips_controller.sync_window import sync  # tkinter is slow to import
 
         is_first = not self.store.path.exists()
-        config = sync(self.store, self.network)
+        config = sync(self.store, self.network, bridges)
         self._print(f"Saved to {self.store.path}" if config else "Nothing was saved.")
         if config and is_first:
             self._offer_extras(config)
@@ -130,6 +139,57 @@ class App:
         except ConfigMissing:
             self._print("No lights set up yet. Looking for them...")
             return self.sync()
+
+    # -- bridges ------------------------------------------------------------------
+
+    def _connect_bridge(self, args: Sequence[str]) -> int:
+        if args:
+            found = [bridge for a in args[:1] if (bridge := self.network.identify_bridge(a))]
+        else:
+            self._print("Looking for Hue Bridges...")
+            found = self.network.find_bridges()
+        if not found:
+            self._print("No Hue Bridge answered. Try: lights bridge connect ADDRESS")
+            return FAILED
+        for bridge in found:
+            self._print(f"Press the round button on {bridge.name} ({bridge.address}).")
+            self._print("Waiting up to a minute. Ctrl+C cancels.")
+            cancelled = threading.Event()
+            try:
+                connected = self.network.authorize(bridge, cancelled)
+            except KeyboardInterrupt:
+                self._print("Cancelled.")
+                return CANCELLED
+            if not connected:
+                self._print("The button was not pressed in time.")
+                return FAILED
+            self._print("Connected. Opening the sync window to add its lights...")
+        return OK if self.sync(found) else CANCELLED
+
+    def _bridge(self, config: Config, args: Sequence[str]) -> int:
+        if not args or list(args) == ["list"]:
+            for bridge in config.bridges:
+                count = sum(light.bridge_id == bridge.id for light in config.lights)
+                self._print(f"{bridge.name} ({bridge.address}): {count} lights")
+            if not config.bridges:
+                self._print("No Hue Bridge connected. To add one: lights bridge connect")
+            return OK
+        if args[0] != "disconnect":
+            raise UsageError("Use: lights bridge connect [ADDRESS], list or disconnect [NAME]")
+        name = normalize(" ".join(args[1:]))
+        chosen = [b for b in config.bridges if not name or name in (normalize(b.name), b.address)]
+        if len(chosen) != 1:
+            raise UsageError("Say which bridge, by name or address. To see them: lights bridge")
+        question = f"Remove {chosen[0].name} and its lights from this app? [y/N] "
+        if input(question).strip().lower() != "y":
+            self._print("Nothing was changed.")
+            return CANCELLED
+        session = SyncSession(config)
+        session.remove_bridge(session.config.bridge(chosen[0].id))
+        self.store.save(session.finish())
+        self.network.forget_bridge(chosen[0].id)
+        self._print("Disconnected. The Hue app is not affected.")
+        return OK
 
     def _rename(self, config: Config, names: Sequence[str]) -> int:
         if len(names) != 2:

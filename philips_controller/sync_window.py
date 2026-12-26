@@ -6,13 +6,17 @@ import queue
 import sys
 import threading
 import tkinter as tk
+from collections.abc import Sequence
 from tkinter import messagebox, simpledialog, ttk
 
 from philips_controller.blink import Blinker
-from philips_controller.config import Config, ConfigMissing, ConfigStore, Group, Light, Room
+from philips_controller.bridge_window import connect_bridge, find_by_address
+from philips_controller.config import (
+    Bridge, Config, ConfigMissing, ConfigStore, Group, Light, Room,
+)
 from philips_controller.network import Network
 from philips_controller.sync import SyncError, SyncSession
-from philips_controller.systems.base import Findings
+from philips_controller.systems.base import SYSTEM_LABELS, Findings
 
 TITLE = "Philips Controller - Sync lights"
 POLL_MS = 100
@@ -21,18 +25,26 @@ NOTHING_FOUND = (
     "Check that:\n"
     "  - the lights have power (wall switch on)\n"
     "  - this PC is on the same network as the lights\n"
-    "  - local communication is allowed in the WiZ app settings\n"
+    "  - for WiZ, local communication is allowed in the WiZ app settings\n"
+    "  - for Hue, the bridge is plugged into your router\n"
     "  - the firewall is not blocking Python\n"
 )
 
 
-def sync(store: ConfigStore, network: Network) -> Config | None:
-    """Open the window. Returns the saved config, or None if the user closed it."""
+def sync(
+    store: ConfigStore, network: Network, bridges: Sequence[Bridge] = ()
+) -> Config | None:
+    """Open the window. Returns the saved config, or None if the user closed it.
+
+    `bridges` were just connected, and may not be found by the usual lookup.
+    """
     try:
         config = store.load()
     except ConfigMissing:
         config = None
-    return SyncWindow(store, network, SyncSession(config)).show()
+    session = SyncSession(config)
+    session.extra_bridges = {bridge.id: bridge for bridge in bridges}
+    return SyncWindow(store, network, session).show()
 
 
 class SyncWindow:
@@ -98,6 +110,8 @@ class SyncWindow:
         self._blink_button.grid(row=0, column=2, padx=(8, 0))
         self._deselect_button = ttk.Button(naming, text="Deselect", command=self._deselect)
         self._deselect_button.grid(row=0, column=3, padx=(8, 0))
+        self._merge_button = ttk.Button(naming, text="Merge into room...", command=self._merge)
+        self._merge_button.grid(row=0, column=4, padx=(8, 0))
 
         grouping = ttk.LabelFrame(frame, text="Groups", padding=8)
         grouping.grid(row=3, column=0, columnspan=2, sticky="ew", pady=8)
@@ -112,13 +126,18 @@ class SyncWindow:
         self._remove_button = ttk.Button(grouping, text="Remove from group", command=self._remove)
         self._remove_button.grid(row=0, column=3, padx=(8, 0))
 
+        self._bridges = ttk.LabelFrame(frame, text="Hue Bridge", padding=8)
+        self._bridges.grid(row=4, column=0, columnspan=2, sticky="ew", pady=(0, 8))
+        self._bridges.columnconfigure(0, weight=1)
+        self._show_bridges()
+
         bottom = ttk.Frame(frame)
-        bottom.grid(row=4, column=0, columnspan=2, sticky="ew")
+        bottom.grid(row=5, column=0, columnspan=2, sticky="ew")
         bottom.columnconfigure(2, weight=1)
         self._reset_button = ttk.Button(bottom, text="Reset groups...", command=self._reset)
         self._reset_button.grid(row=0, column=0)
         self._import_button = ttk.Button(
-            bottom, text="Import from bulbs again...", command=self._import
+            bottom, text="Import groups again...", command=self._import
         )
         self._import_button.grid(row=0, column=1, padx=8)
         ttk.Button(bottom, text="Cancel", command=self._cancel).grid(row=0, column=3)
@@ -136,11 +155,12 @@ class SyncWindow:
             return
         self._searching = True
         self._message.set("Looking for lights...")
+        self._show_bridges()
         self._update_buttons()
 
         def work() -> None:
             try:
-                self._results.put(self._network.look_up(self._session.config))
+                self._results.put(self._network.look_up(self._session.known_bridges()))
             except Exception as error:  # shown to the user by _poll
                 self._results.put(error)
 
@@ -161,14 +181,21 @@ class SyncWindow:
             self._session.merge(result)
             self._message.set(self._summary(len(self._session.online)))
         self._refresh()
-        if isinstance(result, Findings) and not result.lights:
+        if not isinstance(result, Findings):
+            return
+        if not self._session.online and not self._session.unauthorized:
             messagebox.showwarning(TITLE, NOTHING_FOUND, parent=self._root)
+        if self._session.notes:
+            messagebox.showinfo(TITLE, "\n\n".join(self._session.notes), parent=self._root)
+        self._suggest_merging()
 
     def _summary(self, found: int) -> str:
         offline = len(self._session.config.lights) - found
         text = f"{found} light{'s' * (found != 1)} found"
         if offline:
             text += f", {offline} offline"
+        if self._session.unauthorized and not self._session.disconnected:
+            return f"{text}. To add your Hue lights, connect the Hue Bridge below."
         unnamed = any(item.name_from == "placeholder" for item in self._session.config.rooms)
         unnamed |= any(item.name_from == "placeholder" for item in self._session.config.groups)
         return text + (". Select a room or group to see it blink and name it." if unnamed else ".")
@@ -206,6 +233,7 @@ class SyncWindow:
             self._tree.selection_set(row)
             self._tree.see(row)
         self._name.set(self._current().name if row else "")
+        self._show_bridges()
         self._update_buttons()
 
     def _add_row(self, parent: str, item: Room | Group | Light) -> str:
@@ -217,9 +245,10 @@ class SyncWindow:
 
     def _status(self, item: Room | Group | Light) -> str:
         if isinstance(item, Light):
+            system = SYSTEM_LABELS[item.system]
             if item.id not in self._session.online:
-                return "offline"
-            return item.address if item.group_id else f"{item.address}, no group"
+                return f"{system}, offline"
+            return system if item.group_id else f"{system}, no group"
         if isinstance(item, Group):
             count = len(self._session.config.lights_in("group", item.id))
         else:
@@ -288,6 +317,7 @@ class SyncWindow:
             self._name_entry: item is not None,
             self._blink_button: item is not None and not offline,
             self._deselect_button: item is not None,
+            self._merge_button: isinstance(item, Room) and len(config.rooms) > 1,
             self._add_button: bool(light and light.group_id is None and self._group.get()),
             self._remove_button: bool(light and (light.group_id or offline)),
             self._reset_button: bool(config.groups),
@@ -313,7 +343,10 @@ class SyncWindow:
 
     def _rename(self) -> None:
         item = self._current()
-        if item:
+        same = self._session.find(self._name.get())
+        if isinstance(item, Room) and isinstance(same, Room) and same is not item:
+            self._offer_merge(item, same)
+        elif item:
             self._attempt(lambda: self._session.rename(item, self._name.get()))
 
     def _create_group(self) -> None:
@@ -344,24 +377,110 @@ class SyncWindow:
         else:
             self._attempt(lambda: self._session.remove_from_group(light))
 
+    # -- rooms ------------------------------------------------------------------
+
+    def _suggest_merging(self) -> None:
+        while self._session.same_rooms:
+            room, other = self._session.same_rooms.pop()
+            if room in self._session.config.rooms and other in self._session.config.rooms:
+                self._offer_merge(room, other)
+
+    def _offer_merge(self, room: Room, into: Room) -> None:
+        if messagebox.askyesno(
+            TITLE,
+            f'There is already a room called "{into.name}". Are both the same place?\n\n'
+            "If so, they become one room and their lights can share groups.",
+            parent=self._root,
+        ):
+            self._attempt(lambda: self._session.merge_rooms(room, into), select=into)
+
+    def _merge(self) -> None:
+        room = self._current()
+        if not isinstance(room, Room):
+            return
+        others = [other for other in self._session.config.rooms if other is not room]
+        name = choose(self._root, f"Merge {room.name} into:", [other.name for other in others])
+        into = next((other for other in others if other.name == name), None)
+        if into:
+            self._attempt(lambda: self._session.merge_rooms(room, into), select=into)
+
+    # -- bridges ----------------------------------------------------------------
+
+    def _show_bridges(self) -> None:
+        for widget in self._bridges.winfo_children():
+            widget.destroy()
+        config = self._session.config
+        connected = [b for b in config.bridges if b not in self._session.unauthorized]
+        waiting = self._session.unauthorized
+        row = 0
+        for bridge in (*connected, *waiting):
+            is_waiting = bridge in waiting
+            count = sum(light.bridge_id == bridge.id for light in config.lights)
+            status = "not connected" if is_waiting else f"connected, {count} lights"
+            ttk.Label(self._bridges, text=f"{bridge.name} ({bridge.address}): {status}").grid(
+                row=row, column=0, sticky="w", pady=2
+            )
+            ttk.Button(
+                self._bridges,
+                text="Connect..." if is_waiting else "Disconnect...",
+                command=lambda b=bridge, w=is_waiting: (
+                    self._connect(b) if w else self._disconnect(b)
+                ),
+                state="disabled" if self._searching else "normal",
+            ).grid(row=row, column=1, padx=(8, 0), pady=2)
+            row += 1
+        if row == 0:
+            text = "Looking for one..." if self._searching else "None found."
+            ttk.Label(self._bridges, text=text).grid(row=0, column=0, sticky="w")
+            ttk.Button(
+                self._bridges, text="Enter address...", command=self._enter_address,
+                state="disabled" if self._searching else "normal",
+            ).grid(row=0, column=1)
+
+    def _connect(self, bridge: Bridge) -> None:
+        self._deselect()
+        if connect_bridge(self._root, self._network, bridge):
+            self._session.disconnected.discard(bridge.id)
+            known = self._session.config.bridge(bridge.id)
+            if known:
+                known.address = bridge.address
+            self._session.extra_bridges[bridge.id] = bridge
+            self._search()
+
+    def _enter_address(self) -> None:
+        bridge = find_by_address(self._root, self._network)
+        if bridge:
+            self._connect(bridge)
+
+    def _disconnect(self, bridge: Bridge) -> None:
+        count = sum(light.bridge_id == bridge.id for light in self._session.config.lights)
+        if self._confirm(
+            f"This removes {bridge.name} and its {count} lights from this app, and forgets "
+            "its authorization. To add them again you will need to press the bridge's button."
+            "\n\nThe Hue app is not affected, and nothing is saved until you click Finish."
+        ):
+            self._attempt(lambda: self._session.remove_bridge(bridge))
+
     def _reset(self) -> None:
         groups = self._session.config.groups
         names = ", ".join(group.name for group in groups)
         if self._confirm(
             f"This removes {len(groups)} group{'s' * (len(groups) != 1)} and their names: {names}."
             "\n\nAll lights become ungrouped so you can build the groups yourself. "
-            "The WiZ app is not affected, and nothing is saved until you click Finish."
+            "The WiZ and Hue apps are not affected, and nothing is saved until you click Finish."
         ):
             self._attempt(self._session.reset_groups)
             self._message.set("Create a group, then select a light to see it blink and add it.")
 
     def _import(self) -> None:
         if self._confirm(
-            "This replaces the current groups with the ones stored in the bulbs by the WiZ app."
-            "\n\nGroups you created here will be removed. Nothing is saved until you click Finish."
+            "This replaces the current groups with the ones made in the WiZ and Hue apps."
+            "\n\nGroups you created here will be removed, and merged rooms will be separate "
+            "again. Nothing is saved until you click Finish."
         ):
             self._attempt(self._session.import_groups)
-            self._message.set("Groups imported from the bulbs.")
+            self._message.set("Groups imported.")
+            self._suggest_merging()
 
     def _confirm(self, text: str) -> bool:
         return messagebox.askokcancel(
@@ -375,6 +494,8 @@ class SyncWindow:
         except OSError as error:
             messagebox.showerror(TITLE, f"Could not save: {error}", parent=self._root)
             return
+        for bridge_id in self._session.disconnected:
+            self._network.forget_bridge(bridge_id)
         self._saved = config
         self._close()
 
@@ -389,6 +510,35 @@ class SyncWindow:
         self._root.withdraw()
         self._blinker.close()  # eases the lights back before leaving
         self._root.destroy()
+
+
+def choose(parent: tk.Misc, prompt: str, options: list[str]) -> str | None:
+    """Ask for one of a few options. None if cancelled."""
+    dialog = tk.Toplevel(parent)
+    dialog.title(TITLE)
+    dialog.transient(parent)
+    dialog.resizable(False, False)
+    frame = ttk.Frame(dialog, padding=16)
+    frame.pack()
+    ttk.Label(frame, text=prompt).grid(row=0, column=0, columnspan=2, sticky="w")
+    chosen = tk.StringVar(value=options[0])
+    ttk.Combobox(frame, textvariable=chosen, values=options, state="readonly", width=36).grid(
+        row=1, column=0, columnspan=2, pady=12
+    )
+    result: list[str] = []
+
+    def accept() -> None:
+        result.append(chosen.get())
+        dialog.destroy()
+
+    ttk.Button(frame, text="OK", command=accept).grid(row=2, column=0, sticky="e")
+    ttk.Button(frame, text="Cancel", command=dialog.destroy).grid(row=2, column=1, padx=(8, 0))
+    dialog.bind("<Return>", lambda _event: accept())
+    dialog.bind("<Escape>", lambda _event: dialog.destroy())
+    dialog.grab_set()
+    dialog.focus_set()
+    parent.wait_window(dialog)
+    return result[0] if result else None
 
 
 def use_native_resolution() -> None:
