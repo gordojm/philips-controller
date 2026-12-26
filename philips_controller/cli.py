@@ -24,12 +24,12 @@ NAME is a room, group or light. Without it, the command applies to all lights.
 
 Commands:
   (nothing), status    show what each light is doing
-  info                 the same, with signal, firmware and address
+  info                 the same, with more detail
   on, off, toggle      switch lights on or off
   50                   brightness in % (0 switches off)
   +, -                 brightness up or down by 10
   3000k                color temperature
-  focus, daylight...   any WiZ scene, by name
+  focus, daylight...   any WiZ or Hue scene, by name (only changes lights that have it)
   rhythm               go back to the rhythm set in the WiZ app
   QUICK ACTION         run one of your quick actions, by name
 
@@ -103,6 +103,7 @@ class App:
             "delete": self._delete,
             "bridge": self._bridge,
             "run": self._run_action,
+            "scene": self._run_scene,
         }
         if first in setup_commands:
             return setup_commands[first](config, rest)
@@ -256,12 +257,14 @@ class App:
         if existing and input(f'Replace "{existing.name}"? [y/N] ').strip().lower() != "y":
             self._print("Nothing was saved.")
             return CANCELLED
-        action = capture(controller, name, config.lights)
+        action, note = capture(controller, name, config.lights)
         save_action(config, action)
         self.store.save(config)
         self._print(f'Saved "{action.name}":')
         for line in summarize(config, action, controller.systems):
             self._print(f"  {line}")
+        if note:
+            self._print(note)
         return OK
 
     def _delete(self, config: Config, args: Sequence[str]) -> int:
@@ -275,6 +278,14 @@ class App:
         action = self._find_action(config, args)
         with self._controller(config) as controller:
             return self._report(controller.run_action(action))
+
+    def _run_scene(self, config: Config, args: Sequence[str]) -> int:
+        """Used by the menus: the id tells apart scenes with the same name in several rooms."""
+        scene = next((s for s in config.scenes if [s.id] == list(args)), None)
+        if scene is None:
+            raise UsageError('That Hue scene is gone. Open "Sync lights..." to update the list.')
+        with self._controller(config) as controller:
+            return self._report(controller.run_scene(scene))
 
     def _find_action(self, config: Config, args: Sequence[str]) -> QuickAction:
         name = " ".join(args)

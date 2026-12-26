@@ -6,6 +6,7 @@ from unittest import mock
 
 from tests.fake_bridge import BRIDGE_ID, KEY, FakeBridge, FakeCredentials
 from tests.fakes import mixed_network, start_bulbs
+from philips_controller.capture import capture
 from philips_controller.commands import parse_command
 from philips_controller.config import Config
 from philips_controller.controller import Controller
@@ -176,7 +177,15 @@ class ControlTest(unittest.TestCase):
         self.assertEqual(self.bridge.state("h1")[:2], (True, 30))
         self.assertEqual(self.bridge.state("h0")[:2], (True, 50))
 
-    def test_whole_room_takes_one_command(self):
+    def test_small_room_takes_a_command_per_light(self):
+        self.run_command("off", "Studio")
+        self.assertEqual(
+            sorted(path for path, _body in self.bridge.commands),
+            ["light/h0", "light/h1", "light/h2"],
+        )
+
+    @mock.patch.object(hue, "MOST_SINGLE_COMMANDS", 2)
+    def test_large_room_takes_one_command(self):
         self.run_command("off", "Studio")
         self.assertEqual(self.bridge.commands, [("grouped_light/g-r-studio", {"on": {"on": False}})])
         self.assertEqual([self.bridge.state(f"h{n}")[0] for n in range(4)], [False] * 3 + [True])
@@ -318,3 +327,35 @@ class MixedTest(unittest.TestCase):
         self.assertFalse(self.bulb.pilot["state"])
         worked = {outcome.light.system: outcome.ok for outcome in outcomes}
         self.assertEqual(worked, {"wiz": True, "hue": False})
+
+
+class SceneAndCaptureTest(unittest.TestCase):
+    def setUp(self):
+        self.bridge = FakeBridge(self)
+        self.config, system = connect(self, self.bridge)
+        self.controller = Controller(self.config, {"hue": system})
+
+    def test_scene_from_the_menu(self):
+        outcomes = self.controller.run_scene(self.config.scenes[0])
+        self.assertTrue(all(outcome.ok for outcome in outcomes))
+        self.assertEqual(self.bridge.commands[0][0], "scene/s-arctic")
+
+    def test_deleted_scene(self):
+        del self.bridge.resources["s-arctic"]
+        outcomes = self.controller.run_scene(self.config.scenes[0])
+        self.assertFalse(any(outcome.ok for outcome in outcomes))
+
+    def test_capture_and_replay(self):
+        self.controller.run_scene(self.config.scenes[0])
+        action, note = capture(self.controller, "Mine", self.config.lights)
+        self.assertEqual(note, "")
+        wanted = [self.bridge.state(f"h{n}") for n in range(4)]
+        self.controller.run(parse_command("10"), self.config.lights)
+        self.assertNotEqual([self.bridge.state(f"h{n}") for n in range(4)], wanted)
+        self.controller.run_action(action)
+        self.assertEqual([self.bridge.state(f"h{n}") for n in range(4)], wanted)
+
+    def test_capture_of_moving_colors_says_so(self):
+        self.bridge.resources["h1"]["dynamics"] = {"status": "dynamic_palette"}
+        _action, note = capture(self.controller, "Mine", self.config.lights)
+        self.assertIn("Hue lamp 1", note)

@@ -27,6 +27,9 @@ T = TypeVar("T")
 # WiZ scenes that are nothing more than a white, so Hue lights can show exactly the same.
 PLAIN_WHITES = {11: 2700, 12: 4200, 13: 6500}
 GROUP_FIELDS = {"on", "dimming", "color_temperature", "color", "dynamics"}
+# A light reports mid-fade levels for some seconds after a room command, which would mislead "+"
+# or a blink that follows. Single commands do not have that problem, but are limited to 10/s.
+MOST_SINGLE_COMMANDS = 10
 FADE_SECONDS = 1.5  # one way of the blink, about as long as a WiZ bulb takes
 
 
@@ -203,10 +206,12 @@ class HueSystem:
 def send(
     client: HueClient, bridge: Bridge, settings: Mapping[str, Settings]
 ) -> dict[str, str | None]:
-    """Send settings by light, with a single command where a whole room gets the same."""
+    """Send settings by light. If they are many, use one command for rooms that get the same."""
     errors: dict[str, str | None] = {}
     pending = dict(settings)
     for room in bridge.rooms:
+        if len(pending) <= MOST_SINGLE_COMMANDS:
+            break
         if len(room.light_ids) < 2 or any(light_id not in pending for light_id in room.light_ids):
             continue
         shared = pending[room.light_ids[0]]

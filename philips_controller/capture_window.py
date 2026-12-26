@@ -76,13 +76,15 @@ class CaptureWindow:
         self._root.configure(cursor="wait")
         self._root.update_idletasks()
         try:
-            action = capture(controller, self._name.get(), [x for x in config.lights if x.id in ids])
+            action, note = capture(controller, self._name.get(), [x for x in config.lights if x.id in ids])
         except CaptureError as error:
             messagebox.showwarning(TITLE, str(error), parent=self._root)
             return
         finally:
             self._root.configure(cursor="")
         summary = "\n".join(summarize(config, action, controller.systems))
+        if note:
+            summary += f"\n\n{note}"
         existing = controller.find_action(action.name)
         if existing and not messagebox.askokcancel(
             TITLE, f'Replace "{existing.name}"?\n\n{summary}', default="cancel", parent=self._root

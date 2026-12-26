@@ -14,8 +14,18 @@ class CaptureError(Exception):
     """The capture is not possible. The message is meant for the user."""
 
 
-def capture(controller: Controller, name: str, lights: Iterable[Light]) -> QuickAction:
-    """Read the lights and build the action. Nothing is saved."""
+MOVING_COLORS = (
+    "The colors of these lights are moving, so only the ones they have right now are saved: {}."
+)
+
+
+def capture(
+    controller: Controller, name: str, lights: Iterable[Light]
+) -> tuple[QuickAction, str]:
+    """Read the lights and build the action. Nothing is saved.
+
+    Also returns a note for the user, or an empty text.
+    """
     name = check_name(controller.config, name)
     lights = list(lights)
     if not lights:
@@ -26,7 +36,9 @@ def capture(controller: Controller, name: str, lights: Iterable[Light]) -> Quick
         reasons = "".join(f"\n{problem}" for problem in problems)
         raise CaptureError(f"No answer from: {', '.join(silent)}. Nothing was saved.{reasons}")
     settings = {light.id: states[light.id].settings for light in lights}
-    return QuickAction(name, build_steps(controller.config, settings))
+    moving = [light.name for light in lights if states[light.id].moving]
+    note = MOVING_COLORS.format(", ".join(moving)) if moving else ""
+    return QuickAction(name, build_steps(controller.config, settings)), note
 
 
 def check_name(config: Config, name: str) -> str:

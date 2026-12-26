@@ -5,15 +5,17 @@ tray.py and context_menu.py.
 """
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
-from philips_controller.config import Config, Room
+from philips_controller.config import Config, Room, Scene
+from philips_controller.text import normalize
 
 BRIGHTNESS_LEVELS = (100, 75, 50, 25, 10)
 # Windows stops showing entries past a certain number, so long lists get their own submenu.
 MAX_ACTIONS = 8
 MAX_TARGETS = 5
+MAX_IN_SUBMENU = 15
 
 
 @dataclass(frozen=True)
@@ -57,13 +59,33 @@ def build_menu(config: Config | None) -> tuple[MenuItem, ...]:
     else:
         items += [Entry("All on", ("all", "on")), Entry("All off", ("all", "off"))]
         rooms = [
-            Submenu(room.name, (*_on_off(room.name), *_room_targets(config, room)))
+            Submenu(
+                room.name,
+                (*_on_off(room.name), _brightness(room.name), *_room_targets(config, room)),
+            )
             for room in config.rooms
         ]
         items += _collapse("Rooms", rooms, MAX_TARGETS)
-    levels = tuple(Entry(f"{level}%", ("all", str(level))) for level in BRIGHTNESS_LEVELS)
-    items += [Submenu("Brightness", levels), Separator(), CAPTURE, SYNC]
+    items.append(_brightness("all"))
+    if config.scenes:
+        items.append(_hue_scenes(config.scenes))
+    items += [Separator(), CAPTURE, SYNC]
     return tuple(items)
+
+
+def _brightness(name: str) -> Submenu:
+    levels = (Entry(f"{level}%", (name, str(level))) for level in BRIGHTNESS_LEVELS)
+    return Submenu("Brightness", tuple(levels))
+
+
+def _hue_scenes(scenes: Iterable[Scene]) -> Submenu:
+    """By room, as in the Hue app."""
+    places: dict[tuple[str, str], list[Entry]] = {}
+    for scene in sorted(scenes, key=lambda s: (normalize(s.place), normalize(s.name))):
+        entry = Entry(scene.name, ("scene", scene.id))
+        places.setdefault((scene.bridge_id, scene.place), []).append(entry)
+    rooms = [Submenu(place, _paged(entries)) for (_bridge, place), entries in places.items()]
+    return Submenu("Hue scenes", _paged(rooms))
 
 
 def _room_targets(config: Config, room: Room) -> list[MenuItem]:
@@ -80,4 +102,11 @@ def _on_off(name: str) -> tuple[Entry, ...]:
 
 
 def _collapse(label: str, items: Sequence[MenuItem], limit: int) -> list[MenuItem]:
-    return list(items) if len(items) <= limit else [Submenu(label, tuple(items))]
+    return list(items) if len(items) <= limit else [Submenu(label, _paged(items))]
+
+
+def _paged(items: Sequence[MenuItem]) -> tuple[MenuItem, ...]:
+    if len(items) <= MAX_IN_SUBMENU:
+        return tuple(items)
+    page = MAX_IN_SUBMENU - 1
+    return *items[:page], Submenu("More", _paged(items[page:]))

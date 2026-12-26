@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import TypeVar
 
 from philips_controller.commands import Command
-from philips_controller.config import Config, Light, QuickAction, Settings
+from philips_controller.config import Config, Light, QuickAction, Scene, Settings
 from philips_controller.systems.base import Change, LightState, LightSystem, LightSystemError
 from philips_controller.text import normalize
 
@@ -113,6 +113,10 @@ class Controller:
                     settings[light.id] = chosen
         skipped = [outcome for light_id, outcome in unsupported.items() if light_id not in settings]
         return [*self.apply(settings), *skipped]
+
+    def run_scene(self, scene: Scene) -> list[Outcome]:
+        """Show a Hue scene on all its lights."""
+        return self.apply({light_id: {"scene": scene.id} for light_id in scene.light_ids})
 
     def apply(self, settings: Mapping[str, Settings]) -> list[Outcome]:
         lights = {light.id: light for light in self.config.lights if light.id in settings}

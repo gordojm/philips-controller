@@ -45,7 +45,7 @@ class CaptureTest(unittest.TestCase):
     def test_captured_action_brings_the_lights_back(self):
         self.bulbs[0].pilot.update(sceneId=15, dimming=33)
         self.bulbs[1].pilot.update(state=False)
-        action = capture(self.controller, "Movie", self.config.lights)
+        action, _note = capture(self.controller, "Movie", self.config.lights)
         for bulb in self.bulbs:
             bulb._set({"state": True, "temp": 6000, "dimming": 100})
         self.controller.run_action(action)

@@ -9,7 +9,7 @@ import pystray
 from tests.fakes import make_config
 from philips_controller import context_menu, startup, tray, windows
 from philips_controller.commands import parse_command
-from philips_controller.config import Config, Group, Light, QuickAction, Room, Step
+from philips_controller.config import Config, Group, Light, QuickAction, Room, Scene, Step
 from philips_controller.controller import Controller
 from philips_controller.menu import Entry, Separator, Submenu, build_menu
 
@@ -54,7 +54,37 @@ class BuildMenuTest(unittest.TestCase):
         items = build_menu(two_rooms())
         self.assertEqual(labels(items)[:4], ["All on", "All off", "Studio", "Attic"])
         attic = next(item for item in items if getattr(item, "label", "") == "Attic")
-        self.assertEqual(labels(attic.items), ["On", "Off", "Beams"])
+        self.assertEqual(labels(attic.items), ["On", "Off", "Brightness", "Beams"])
+
+    def test_hue_scenes_by_room(self):
+        config = make_config()
+        config.scenes = [
+            Scene(f"s{n}", name, place, "b", ["h"])
+            for n, (name, place) in enumerate(
+                [("Relax", "Hall"), ("Read", "Hall"), ("Relax", "Attic")]
+            )
+        ]
+        menu = next(i for i in build_menu(config) if getattr(i, "label", "") == "Hue scenes")
+        self.assertEqual(
+            {room.label: [(e.label, e.args) for e in room.items] for room in menu.items},
+            {"Attic": [("Relax", ("scene", "s2"))],
+             "Hall": [("Read", ("scene", "s1")), ("Relax", ("scene", "s0"))]},
+        )
+
+    def test_no_submenu_is_too_long_for_windows(self):
+        config = with_actions(make_config(), 40)
+        config.scenes = [Scene(f"s{n}", f"Scene {n}", "Hall", "b", ["h"]) for n in range(50)]
+        menu = build_menu(config)
+
+        def check(items):
+            self.assertLessEqual(len(items), 15)
+            for item in items:
+                if isinstance(item, Submenu):
+                    check(item.items)
+
+        check(menu)
+        self.assertEqual(sum(e.args[0] == "scene" for e in entries(menu)), 50)
+        self.assertEqual(sum(e.args[0] == "run" for e in entries(menu)), 40)
 
     def test_nothing_set_up(self):
         for config in (None, Config()):
