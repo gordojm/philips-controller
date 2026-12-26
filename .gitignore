@@ -1,0 +1,9 @@
+.venv/
+__pycache__/
+*.pyc
+*.egg-info/
+build/
+dist/
+
+# User data belongs in %APPDATA%\wiz-controller, never in the repo.
+config.json
